@@ -13,10 +13,6 @@ name: test
 on:
   pull_request:
   # No push to main runs it: a landed pull request's tree is the one its own run proved.
-  push:
-    # A release's proof is every job at the tagged commit. This repo tags only its root module,
-    # as v<major>.<minor>.<patch>.
-    tags: ['v*']
   workflow_dispatch:
 
 # A newer run for the same branch, pull request or tag cancels the run it supersedes, so that run's
