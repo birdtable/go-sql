@@ -135,6 +135,7 @@ jobs:
           for run in 1 2; do
             sudo -u postgres psql -v ON_ERROR_STOP=1 < ddl/testdata/postgres.sql
           done
+          sudo -u postgres psql -v ON_ERROR_STOP=1 < ddl/testdata/postgres_views.sql
 
   # govulncheck over the library's module and tools/gate, for each system the test job runs on. A standard library
   # advisory can reach one system alone (GO-2026-6604 reached Windows alone), and govulncheck reads

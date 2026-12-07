@@ -154,3 +154,4 @@ jobs:
           for run in 1 2; do
             sudo -u postgres psql -v ON_ERROR_STOP=1 < ddl/testdata/postgres.sql
           done
+          sudo -u postgres psql -v ON_ERROR_STOP=1 < ddl/testdata/postgres_views.sql
