@@ -19,15 +19,15 @@ func TestRenderJSONWritesEachHelperForItsDialect(t *testing.T) {
 		`{ms:b.at}, {time:made_ms} FROM b WHERE note = '{json:x:y}' -- {not:a:helper}`
 	const tail = ` FROM b WHERE note = '{json:x:y}' -- {not:a:helper}`
 	for d, want := range map[ddl.Dialect]string{
-		ddl.SQLite: `SELECT CAST(json_extract(native, '$.tier') AS TEXT), CAST(json_extract(b.native, '$.hits') AS INTEGER), ` +
+		ddl.SQLite: `SELECT CAST(json_extract("native", '$.tier') AS TEXT), CAST(json_extract("b"."native", '$.hits') AS INTEGER), ` +
 			`(CASE json_type("order", '$.async') WHEN 'true' THEN 1 WHEN 'false' THEN 0 END), ` +
-			`json_object('order', b."order", 'n', n), b.at, strftime('%Y-%m-%dT%H:%M:%fZ', made_ms / 1000.0, 'unixepoch')` + tail,
-		ddl.Postgres: `SELECT ((native::jsonb)->>'tier'), CAST((b.native::jsonb)->>'hits' AS BIGINT), ` +
+			`json_object('order', "b"."order", 'n', "n"), "b"."at", strftime('%Y-%m-%dT%H:%M:%fZ', "made_ms" / 1000.0, 'unixepoch')` + tail,
+		ddl.Postgres: `SELECT (("native"::jsonb)->>'tier'), CAST(("b"."native"::jsonb)->>'hits' AS BIGINT), ` +
 			`(CASE ("order"::jsonb)->'async' WHEN 'true'::jsonb THEN 1 WHEN 'false'::jsonb THEN 0 END), ` +
-			`json_build_object('order', b."order", 'n', n), b.at, to_timestamp(made_ms / 1000.0)` + tail,
-		ddl.DuckDB: `SELECT json_extract_string(native, '$.tier'), TRY_CAST(json_extract_string(b.native, '$.hits') AS BIGINT), ` +
+			`json_build_object('order', "b"."order", 'n', "n"), "b"."at", to_timestamp("made_ms" / 1000.0)` + tail,
+		ddl.DuckDB: `SELECT json_extract_string("native", '$.tier'), TRY_CAST(json_extract_string("b"."native", '$.hits') AS BIGINT), ` +
 			`(CASE CAST(json_extract("order", '$.async') AS VARCHAR) WHEN 'true' THEN 1 WHEN 'false' THEN 0 END), ` +
-			`json_object('order', b."order", 'n', n), epoch_ms(b."at"), epoch_ms(made_ms)` + tail,
+			`json_object('order', "b"."order", 'n', "n"), epoch_ms("b"."at"), epoch_ms("made_ms")` + tail,
 	} {
 		if got, err := ddl.RenderJSON(d, view); err != nil || got != want {
 			t.Errorf("%T:\n got %s (%v)\nwant %s", d, got, err, want)
@@ -52,6 +52,44 @@ func TestRenderJSONWritesEachHelperForItsDialect(t *testing.T) {
 	}
 	if _, err := ddl.RenderJSON(nil, view); err == nil {
 		t.Error("no dialect rendered helpers")
+	}
+}
+
+// What it costs when this fails: a view over a column named for a reserved
+// word, as at, cannot be made, since its author cannot quote inside a helper.
+func TestAHelperQuotesItsColumnOnce(t *testing.T) {
+	t.Parallel()
+	for _, d := range []ddl.Dialect{ddl.SQLite, ddl.Postgres, ddl.DuckDB} {
+		for _, same := range [][]string{
+			{`{ms:at}`, `{ms:"at"}`},
+			{`{ms:c.at}`, `{ms:c."at"}`, `{ms:"c".at}`},
+			{`{time:c.at}`, `{time:"c"."at"}`},
+			{`{json:order:k}`, `{json:"order":k}`},
+			{`{jsonobject:c.at}`, `{jsonobject:c."at"}`},
+		} {
+			want, err := ddl.RenderJSON(d, same[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, text := range same[1:] {
+				if got, err := ddl.RenderJSON(d, text); err != nil || got != want {
+					t.Errorf("%T: %s is %s (%v), and %s is %s", d, text, got, err, same[0], want)
+				}
+			}
+			if strings.Contains(want, `""`) {
+				t.Errorf("%T: %s is quoted twice: %s", d, same[0], want)
+			}
+		}
+		for text, quoted := range map[string]string{`{ms:c.at}`: `"c"."at"`, `{json:order:k}`: `"order"`} {
+			if got, err := ddl.RenderJSON(d, text); err != nil || !strings.Contains(got, quoted) {
+				t.Errorf("%T: %s is %s (%v), with no %s", d, text, got, err, quoted)
+			}
+		}
+		for _, bad := range []string{`{ms:a b}`, `{ms:"at}`, `{ms:at"}`, `{ms:""at""}`, `{ms:"a b"}`, `{time:at+1}`, `{json:lower(doc):k}`} {
+			if got, err := ddl.RenderJSON(d, bad); err == nil || !strings.Contains(err.Error(), bad) {
+				t.Errorf("%T rendered %q as %q (%v)", d, bad, got, err)
+			}
+		}
 	}
 }
 
