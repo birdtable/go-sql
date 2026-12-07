@@ -4,11 +4,11 @@ package ddl
 // another type is refused, and WITHOUT ROWID where its primary key is more
 // than one column. An identity is the rowid. A table's foreign keys are
 // lines of its CREATE TABLE.
-var SQLite Dialect = sqlite{}
+var SQLite Dialect = sqlite{} //nolint:gochecknoglobals // arch.ports.12: a dialect a caller names, of an empty type
 
 type sqlite struct{}
 
-var sqliteTypes = map[Type]string{
+var sqliteTypes = map[Type]string{ //nolint:gochecknoglobals // arch.ports.12: a fixed table, never written
 	Text: "TEXT", JSON: "TEXT", List: "TEXT",
 	Integer: "INTEGER", Time: "INTEGER", Duration: "INTEGER", Bool: "INTEGER",
 	Real: "REAL", Decimal: "REAL", Blob: "BLOB",
@@ -16,6 +16,8 @@ var sqliteTypes = map[Type]string{
 
 // sqliteReserved are SQLite's keywords (sqlite.org/lang_keywords.html).
 // SQLite takes some of them bare; each is quoted all the same.
+//
+//nolint:gochecknoglobals // arch.ports.12: a fixed set of words, never written
 var sqliteReserved = words(`abort action add after all alter always analyze and as asc attach
 	autoincrement before begin between by cascade case cast check collate column commit conflict
 	constraint create cross current current_date current_time current_timestamp database default

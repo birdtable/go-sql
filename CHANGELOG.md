@@ -11,7 +11,7 @@ First release.
 
 go-sql has two packages. `write` gives a program one writer for its `database/sql` database: each write is a function of a transaction, and the writes that wait at once share one commit. `ddl` declares tables as Go data and renders the statements that make them in SQLite, PostgreSQL and DuckDB.
 
-The module is 1259 non-test Go lines at this tag, as `task size` counts them.
+The module is 1265 non-test Go lines at this tag, as `task size` counts them.
 
 go.mod requires modernc.org/sqlite v1.64.0 directly. It is a database the tests run against, and the library does not import it.
 

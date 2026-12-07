@@ -9,11 +9,11 @@ import (
 // JSONB, as in SQLite. An identity is GENERATED ALWAYS AS IDENTITY, so a row
 // may not name its own number. Foreign keys are added after every table is
 // made, each in a block that adds it only where it is missing.
-var Postgres Dialect = postgres{}
+var Postgres Dialect = postgres{} //nolint:gochecknoglobals // arch.ports.12: a dialect a caller names, of an empty type
 
 type postgres struct{}
 
-var postgresTypes = map[Type]string{
+var postgresTypes = map[Type]string{ //nolint:gochecknoglobals // arch.ports.12: a fixed table, never written
 	Text: "TEXT", JSON: "TEXT", List: "TEXT",
 	Integer: "BIGINT", Time: "BIGINT", Duration: "BIGINT", Bool: "BIGINT",
 	Real: "DOUBLE PRECISION", Decimal: "DOUBLE PRECISION", Blob: "BYTEA",
@@ -21,6 +21,8 @@ var postgresTypes = map[Type]string{
 
 // postgresReserved are the words PostgreSQL reserves, those that may be a
 // function or a type among them (its SQL Key Words appendix).
+//
+//nolint:gochecknoglobals // arch.ports.12: a fixed set of words, never written
 var postgresReserved = words(`all analyse analyze and any array as asc asymmetric authorization binary
 	both case cast check collate collation column concurrently constraint create cross
 	current_catalog current_date current_role current_schema current_time current_timestamp

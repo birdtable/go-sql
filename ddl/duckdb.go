@@ -5,11 +5,11 @@ import "fmt"
 // DuckDB writes DuckDB's statements, in its own types. An identity is drawn
 // from a sequence of its own, made just before its table. It writes no
 // foreign key: see [References].
-var DuckDB Dialect = duckdb{}
+var DuckDB Dialect = duckdb{} //nolint:gochecknoglobals // arch.ports.12: a dialect a caller names, of an empty type
 
 type duckdb struct{}
 
-var duckTypes = map[Type]string{
+var duckTypes = map[Type]string{ //nolint:gochecknoglobals // arch.ports.12: a fixed table, never written
 	Text: "VARCHAR", JSON: "JSON", List: "VARCHAR[]",
 	Integer: "BIGINT", Time: "TIMESTAMPTZ", Duration: "INTERVAL", Bool: "BOOLEAN",
 	Real: "DOUBLE", Decimal: "DECIMAL(18, 9)", Blob: "BLOB",
@@ -17,6 +17,8 @@ var duckTypes = map[Type]string{
 
 // duckReserved are the words DuckDB reserves or keeps for a type or a
 // function (duckdb_keywords(), the categories reserved and type_function).
+//
+//nolint:gochecknoglobals // arch.ports.12: a fixed set of words, never written
 var duckReserved = words(`all analyse analyze and any array as asc asymmetric both case cast check
 	collate column constraint create default deferrable desc describe distinct do else end except
 	false fetch for foreign from group having in initially intersect into lambda lateral leading

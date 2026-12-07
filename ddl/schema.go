@@ -80,7 +80,7 @@ const maxName = 63
 var nameForm = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 
 // types are every column type.
-var types = []Type{Text, Integer, Real, Blob, JSON, Time, Bool, Decimal, List, Duration}
+var types = []Type{Text, Integer, Real, Blob, JSON, Time, Bool, Decimal, List, Duration} //nolint:gochecknoglobals // arch.ports.12: a fixed list, never written
 
 // sequenceName is the sequence that numbers t's column c.
 func sequenceName(t Table, c Column) string { return t.Name + "_" + c.Name + "_seq" }

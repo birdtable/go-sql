@@ -39,7 +39,7 @@ func TestSQLiteTakesEveryKeywordAsAName(t *testing.T) {
 				t.Errorf("%s: %v", s, err)
 			}
 		}
-		if _, err := db.ExecContext(t.Context(), `INSERT INTO "`+w+`" VALUES (-1)`); err == nil {
+		if _, err := db.ExecContext(t.Context(), `INSERT INTO "`+w+`" VALUES (-1)`); err == nil { //nolint:gosec // G202: w is a word of the package's own keyword list
 			t.Errorf("%s: the CHECK let -1 in", w)
 		}
 	}
