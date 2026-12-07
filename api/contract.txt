@@ -5,11 +5,13 @@ ddl	TestCheckGoldensNamesWhatIsStaleOrMissing	all	CheckGoldens names each golden
 ddl	TestCheckInReplacesTheCheckForItsDialectAlone	all	A column's CheckIn gives its dialect that CHECK in place of Check, none where it is empty, and no other dialect.
 ddl	TestReferencesCountTheRowsWithNoParent	all	Each query of References counts the rows whose key names no row, and a key with a NULL column names none.
 ddl	TestRenderIsTheSameForTablesInAnyOrder	all	Render gives the same statements whatever order the tables come in.
-ddl	TestRenderJSONWritesEachHelperForItsDialect	all	RenderJSON writes each of the three JSON helpers as SQLite or PostgreSQL reads it, and refuses any other brace outside a literal or a comment.
+ddl	TestRenderJSONWritesEachHelperForItsDialect	all	RenderJSON writes each helper as SQLite, PostgreSQL or DuckDB reads it, and refuses any other brace outside a literal or a comment.
 ddl	TestRenderRefusesWhatCannotBeMade	all	Render refuses a definition that a database could not make whole as written.
 ddl	TestRenderWritesTheGoldens	all	The statements for a schema are the bytes of its golden files.
+ddl	TestSQLiteBuildsAJSONObjectInAView	all	In SQLite a view's jsonobject column reads back as the object of the row it was built from.
 ddl	TestSQLiteChecksForeignKeysAtCommit	all	In SQLite a foreign key is checked at commit, on a connection that turns foreign_keys on.
 ddl	TestSQLiteReadsAKeyThroughEachHelper	all	In SQLite each helper reads the value of its key, and a missing key is NULL.
+ddl	TestSQLiteReadsStoredMillisecondsAsATime	all	In SQLite the time helper keeps the milliseconds, before 1970 too, and the ms helper gives a time column's own.
 ddl	TestSQLiteRefusesWhatAColumnForbids	all	SQLite refuses a value of another type than the column's, and one its CHECK forbids.
 ddl	TestSQLiteRunsTheStatementsAgainAndNumbersRows	all	The statements run again on a database that has them, and an identity is numbered by the database.
 ddl	TestSQLiteTakesEveryKeywordAsAName	all	A table, column or index may be named for any SQLite keyword.

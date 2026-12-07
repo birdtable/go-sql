@@ -2,9 +2,12 @@ package duckdbtest
 
 import (
 	"database/sql"
+	"encoding/json"
+	"maps"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	_ "github.com/duckdb/duckdb-go/v2"
 
@@ -113,5 +116,72 @@ func TestDuckDBTakesEveryKeywordAsAName(t *testing.T) {
 				t.Errorf("%s: %v", s, err)
 			}
 		}
+	}
+}
+
+// query is query with its helpers written for DuckDB.
+func query(t *testing.T, text string) string {
+	t.Helper()
+	rendered, err := ddl.RenderJSON(ddl.DuckDB, text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rendered
+}
+
+// What it costs when this fails: a helper's text is not what DuckDB reads, or
+// reads another value than the key holds.
+func TestDuckDBReadsAKeyThroughEachHelper(t *testing.T) {
+	t.Parallel()
+	var name string
+	var n, on int
+	var gone sql.NullString
+	q := query(t, `SELECT {json:doc:name}, {jsonint:doc:n}, {jsonbool:doc:on}, {json:doc:gone} `+
+		`FROM (SELECT '{"name":"a","n":"7","on":false}' AS doc)`)
+	if err := open(t).QueryRowContext(t.Context(), q).Scan(&name, &n, &on, &gone); err != nil {
+		t.Fatalf("%s: %v", q, err)
+	}
+	if name != "a" || n != 7 || on != 0 || gone.Valid {
+		t.Errorf("read %q, %d, %d, %v: want a, 7, 0 and NULL", name, n, on, gone)
+	}
+}
+
+// What it costs when this fails: a view's JSON column holds another object
+// than the row it was built from.
+func TestDuckDBBuildsAJSONObjectInAView(t *testing.T) {
+	t.Parallel()
+	db := open(t)
+	view := query(t, `CREATE VIEW doc AS SELECT {jsonobject:t.name,t.order,t.gone} AS o `+
+		`FROM (SELECT 'a "b"' AS name, 7 AS "order", NULL AS gone) AS t`)
+	if _, err := db.ExecContext(t.Context(), view); err != nil {
+		t.Fatalf("%s: %v", view, err)
+	}
+	var text string
+	if err := db.QueryRowContext(t.Context(), `SELECT CAST(o AS VARCHAR) FROM doc`).Scan(&text); err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(text), &got); err != nil {
+		t.Fatalf("%s: %v", text, err)
+	}
+	if want := map[string]any{"name": `a "b"`, "order": 7.0, "gone": nil}; !maps.Equal(got, want) {
+		t.Errorf("read %v, want %v", got, want)
+	}
+}
+
+// What it costs when this fails: a stored time is shown without its
+// milliseconds, or wrong before 1970, or a Time column's milliseconds are
+// not the ones stored.
+func TestDuckDBReadsStoredMillisecondsAsATime(t *testing.T) {
+	t.Parallel()
+	var after, before time.Time
+	var ms int64
+	q := query(t, `SELECT {time:a}, {time:b}, {ms:c} `+
+		`FROM (SELECT 1234::BIGINT AS a, -1::BIGINT AS b, TIMESTAMPTZ '1970-01-01 00:00:01.234+00' AS c)`)
+	if err := open(t).QueryRowContext(t.Context(), q).Scan(&after, &before, &ms); err != nil {
+		t.Fatalf("%s: %v", q, err)
+	}
+	if after.UnixMilli() != 1234 || before.UnixMilli() != -1 || ms != 1234 {
+		t.Errorf("read %v, %v and %d", after, before, ms)
 	}
 }

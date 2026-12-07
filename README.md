@@ -17,7 +17,9 @@ One writer for a `database/sql` database, with group commit, and tables declared
 Some databases take one writer at a time, and each commit waits for the disk. go-sql gives a program
 one writer for its database: each write is a function of a transaction, and the writes that wait at
 once share one commit. A write that fails fails alone, and the others land. `write` is for any
-`database/sql` database.
+`database/sql` database. `ddl` and `migrate` are for DuckDB, or for one schema across SQLite,
+PostgreSQL and DuckDB. For SQLite or PostgreSQL alone, goose (migrations) or Atlas (schema) is the
+better pick.
 
 ## Install
 
