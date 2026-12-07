@@ -17,9 +17,8 @@ One writer for a `database/sql` database, with group commit, and tables declared
 Some databases take one writer at a time, and each commit waits for the disk. go-sql gives a program
 one writer for its database: each write is a function of a transaction, and the writes that wait at
 once share one commit. A write that fails fails alone, and the others land. `write` is for any
-`database/sql` database. `ddl` and `migrate` are for DuckDB, or for one schema across SQLite,
-PostgreSQL and DuckDB. For SQLite or PostgreSQL alone, goose (migrations) or Atlas (schema) is the
-better pick.
+`database/sql` database. `ddl` is for DuckDB, or for one schema across SQLite, PostgreSQL and
+DuckDB. For SQLite or PostgreSQL alone, Atlas is the better pick.
 
 ## Install
 
@@ -91,8 +90,8 @@ statements, err := ddl.Render(ddl.SQLite, []ddl.Table{{
 Each statement may run again on a database that has what it makes. A table already there is left as
 it is: `ddl` does not migrate.
 
-`write` is built on the standard library's `database/sql`. The one module `go.mod` requires
-directly, [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite), is the database the tests
+`write` is built on the standard library's `database/sql`, and `ddl` on the standard library alone.
+The one module `go.mod` requires directly, [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite), is the database the tests
 run against; the library doesn't import it.
 
 ## Platforms
