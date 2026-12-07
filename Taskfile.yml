@@ -53,12 +53,13 @@ tasks:
           if [ -n "$out" ]; then echo "gofmt would change:"; echo "$out"; exit 1; fi
         timeout: 1m
 
+  # vet's timeout is 15m: 5m was too short on a cold macOS release runner (run 47880980643).
   vet:
     desc: go vet for each system
     cmds:
       - for: { matrix: { OS: [linux, darwin, windows], ARCH: [amd64, arm64] } }
         cmd: CGO_ENABLED=0 GOOS={{.ITEM.OS}} GOARCH={{.ITEM.ARCH}} go vet ./...
-        timeout: 5m
+        timeout: 15m
 
   # taskfile holds this file to Go: go-testkit's taskfile check
   # (taskfile/v0.1.0), run as tools/gate's test, fails on a shell utility, a pipe, a redirection to or
@@ -73,14 +74,15 @@ tasks:
   # build builds tools/gate too, on the same six, by the gate step of that name: go build of its lone
   # main package writes a binary, so the step builds each into a folder of the system's temporary
   # folder and removes it, and nothing lands in the tree.
+  # Each timeout is 15m: the cold release runners of run 47880980643 ran other members past shorter ones.
   build:
     desc: go build for each system, of the module and of tools/gate
     cmds:
       - for: { matrix: { OS: [linux, darwin, windows], ARCH: [amd64, arm64] } }
         cmd: CGO_ENABLED=0 GOOS={{.ITEM.OS}} GOARCH={{.ITEM.ARCH}} go build ./...
-        timeout: 5m
+        timeout: 15m
       - cmd: '{{.GATE}} build'
-        timeout: 5m
+        timeout: 15m
 
   # lint's timeout is 20m: on a cold Windows release runner its three golangci-lint runs share 4 cores
   # with the race tests, and 10m was too short there.
@@ -95,12 +97,13 @@ tasks:
   # release tier and CI on any host. gate-lint lints by the top's .golangci.yml, whose This-repo rows for
   # tools/gate are each one linter and one reason. They are the release tier's members and CI's, not
   # the commit tier's, whose wall row is 2 s; build builds tools/gate too.
+  # gate-vet's timeout is 15m, as vet's: they vet the same six systems on the same cold runner (run 47880980643).
   gate-vet:
     desc: go vet of tools/gate for each system
     cmds:
       - for: { matrix: { OS: [linux, darwin, windows], ARCH: [amd64, arm64] } }
         cmd: CGO_ENABLED=0 GOOS={{.ITEM.OS}} GOARCH={{.ITEM.ARCH}} go -C tools/gate vet ./...
-        timeout: 5m
+        timeout: 15m
 
   gate-lint:
     desc: golangci-lint of tools/gate for each of the three systems, run together
@@ -172,13 +175,14 @@ tasks:
       - cmd: '{{.TOOL}}/govulncheck.mod govulncheck ./...'
         timeout: 10m
 
+  # Each timeout is 10m: 2m was too short on a cold Windows release runner (run 47880980643).
   verify:
     desc: go mod verify, and go mod tidy would change nothing
     cmds:
       - cmd: go mod verify
-        timeout: 2m
+        timeout: 10m
       - cmd: go mod tidy -diff
-        timeout: 2m
+        timeout: 10m
 
   # licenses reads the build of each system by GOOS, as vet and build do, so a dependency that one
   # system alone imports is read on any host, and CI's checks job, which runs on Linux and Windows,
