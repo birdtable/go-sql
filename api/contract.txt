@@ -1,6 +1,6 @@
 ddl	TestACheckKeepsWhatIsNotAColumn	all	A word of a CHECK that is a function, a literal or the prefix of one is not taken for the column of the same name.
 ddl	TestAGlobBecomesTheRegexpItMeans	all	For PostgreSQL a GLOB in a CHECK is the anchored regular expression it means.
-ddl	TestAHelperQuotesItsColumnOnce	all	A helper quotes each name of its column once, quoted already or not, and refuses what is no name.
+ddl	TestAHelperQuotesItsColumnOnce	all	A helper quotes each name of its column once, quoted already or not, in SQLite so that a misspelled column is an error, and refuses what is no name.
 ddl	TestAKeyToATableNotGivenIsLeftOut	all	A foreign key is written only where the table it names is among those rendered.
 ddl	TestCheckGoldensNamesWhatIsStaleOrMissing	all	CheckGoldens names each golden file that is stale or missing, and no other.
 ddl	TestCheckInReplacesTheCheckForItsDialectAlone	all	A column's CheckIn gives its dialect that CHECK in place of Check, none where it is empty, and no other dialect.

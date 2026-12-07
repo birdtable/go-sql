@@ -19,9 +19,9 @@ func TestRenderJSONWritesEachHelperForItsDialect(t *testing.T) {
 		`{ms:b.at}, {time:made_ms} FROM b WHERE note = '{json:x:y}' -- {not:a:helper}`
 	const tail = ` FROM b WHERE note = '{json:x:y}' -- {not:a:helper}`
 	for d, want := range map[ddl.Dialect]string{
-		ddl.SQLite: `SELECT CAST(json_extract("native", '$.tier') AS TEXT), CAST(json_extract("b"."native", '$.hits') AS INTEGER), ` +
+		ddl.SQLite: ticked(`SELECT CAST(json_extract("native", '$.tier') AS TEXT), CAST(json_extract("b"."native", '$.hits') AS INTEGER), ` +
 			`(CASE json_type("order", '$.async') WHEN 'true' THEN 1 WHEN 'false' THEN 0 END), ` +
-			`json_object('order', "b"."order", 'n', "n"), "b"."at", strftime('%Y-%m-%dT%H:%M:%fZ', "made_ms" / 1000.0, 'unixepoch')` + tail,
+			`json_object('order', "b"."order", 'n', "n"), "b"."at", strftime('%Y-%m-%dT%H:%M:%fZ', "made_ms" / 1000.0, 'unixepoch')` + tail),
 		ddl.Postgres: `SELECT (("native"::jsonb)->>'tier'), CAST(("b"."native"::jsonb)->>'hits' AS BIGINT), ` +
 			`(CASE ("order"::jsonb)->'async' WHEN 'true'::jsonb THEN 1 WHEN 'false'::jsonb THEN 0 END), ` +
 			`json_build_object('order', "b"."order", 'n', "n"), "b"."at", to_timestamp("made_ms" / 1000.0)` + tail,
@@ -76,11 +76,14 @@ func TestAHelperQuotesItsColumnOnce(t *testing.T) {
 					t.Errorf("%T: %s is %s (%v), and %s is %s", d, text, got, err, same[0], want)
 				}
 			}
-			if strings.Contains(want, `""`) {
+			if strings.Contains(want, `""`) || strings.Contains(want, "``") {
 				t.Errorf("%T: %s is quoted twice: %s", d, same[0], want)
 			}
 		}
 		for text, quoted := range map[string]string{`{ms:c.at}`: `"c"."at"`, `{json:order:k}`: `"order"`} {
+			if d == ddl.SQLite {
+				quoted = ticked(quoted)
+			}
 			if got, err := ddl.RenderJSON(d, text); err != nil || !strings.Contains(got, quoted) {
 				t.Errorf("%T: %s is %s (%v), with no %s", d, text, got, err, quoted)
 			}
@@ -91,7 +94,29 @@ func TestAHelperQuotesItsColumnOnce(t *testing.T) {
 			}
 		}
 	}
+	if got, err := ddl.RenderJSON(ddl.SQLite, `{ms:"at"}`); err != nil || got != "`at`" {
+		t.Errorf("SQLite: an author's quoted name is %s (%v), want it in backticks", got, err)
+	}
+	// A name that is no column must stay an error, never become a string in a view.
+	// The break that turns this red: double quotes for SQLite.
+	db := made(t, "1")
+	typo, err := ddl.RenderJSON(ddl.SQLite, `CREATE VIEW typo AS SELECT {ms:statred_at} AS m FROM books`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.ExecContext(t.Context(), typo)
+	if err == nil {
+		var m string
+		err = db.QueryRowContext(t.Context(), `SELECT coalesce(max(m), '') FROM typo`).Scan(&m)
+	}
+	if err == nil || !strings.Contains(err.Error(), "statred_at") {
+		t.Errorf("%s: a misspelled column is not refused (%v)", typo, err)
+	}
 }
+
+// ticked is text with each double quote a backtick, as SQLite is given a
+// helper's names.
+func ticked(text string) string { return strings.ReplaceAll(text, `"`, "`") }
 
 // read is the one row of query, its helpers written for SQLite, scanned into
 // into.

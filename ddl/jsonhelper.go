@@ -63,12 +63,13 @@ var (
 //
 // col is a column's name, alone or after its table's alias, as c.at. Each
 // name in it and each key is a letter or _, then letters, digits and _. A
-// helper quotes each name of col itself, so {ms:c.at} reads "c"."at", and a
-// name already quoted, as {ms:c."at"}, is not quoted again. A quoted name
-// keeps its case in PostgreSQL, and SQLite may read a quoted name that is no
-// column, and has no alias, as a string. The text outside a helper is left
-// as it is. A brace that holds no helper, or is left open, is an error that
-// says where; a brace in a string literal or a comment is left as it is.
+// helper quotes each name of col itself, so {ms:c.at} reads "c"."at", and in
+// SQLite the same names in backticks, since SQLite may read a double-quoted
+// name that is no column as a string, and a typo must stay an error. A name
+// written quoted, as {ms:c."at"}, is the same name, quoted once. A quoted name
+// keeps its case in PostgreSQL. The text outside a helper is left as it is. A
+// brace that holds no helper, or is left open, is an error that says where; a
+// brace in a string literal or a comment is left as it is.
 func RenderJSON(d Dialect, sql string) (string, error) {
 	switch d.(type) {
 	case sqlite, postgres, duckdb:
@@ -103,13 +104,13 @@ func RenderJSON(d Dialect, sql string) (string, error) {
 // expand is the one helper text holds, as d reads it.
 func expand(d Dialect, text string) (string, error) {
 	if m := keyHelper.FindStringSubmatch(text); m != nil {
-		return readKey(d, m[1], qualified(m[2]), m[3]), nil
+		return readKey(d, m[1], qualified(d, m[2]), m[3]), nil
 	}
 	if m := columnHelper.FindStringSubmatch(text); m != nil {
 		if m[1] == "ms" {
-			return milliseconds(d, qualified(m[2])), nil
+			return milliseconds(d, qualified(d, m[2])), nil
 		}
-		return moment(d, qualified(m[2])), nil
+		return moment(d, qualified(d, m[2])), nil
 	}
 	if m := objectHelper.FindStringSubmatch(text); m != nil {
 		return object(d, strings.Split(m[1], ","))
@@ -117,12 +118,17 @@ func expand(d Dialect, text string) (string, error) {
 	return "", errors.New("is no helper: they are {json:col:key}, {jsonint:col:key}, {jsonbool:col:key}, {jsonobject:col,col}, {ms:col} and {time:col}")
 }
 
-// qualified is col, with its alias where it has one, each name in the double
-// quotes all three dialects read, once.
-func qualified(col string) string {
+// qualified is col, with its alias where it has one, each name quoted once: in
+// backticks for SQLite, which reads them as a name alone, and in double quotes
+// for the others.
+func qualified(d Dialect, col string) string {
+	quote := `"`
+	if _, ok := d.(sqlite); ok {
+		quote = "`"
+	}
 	names := strings.Split(col, ".")
 	for i, n := range names {
-		names[i] = `"` + strings.Trim(n, `"`) + `"`
+		names[i] = quote + strings.Trim(n, `"`) + quote
 	}
 	return strings.Join(names, ".")
 }
@@ -142,7 +148,7 @@ func object(d Dialect, columns []string) (string, error) {
 			return "", fmt.Errorf("names the key %s twice", key)
 		}
 		seen[key] = true
-		pairs[i] = "'" + key + "', " + qualified(col)
+		pairs[i] = "'" + key + "', " + qualified(d, col)
 	}
 	return call + "(" + strings.Join(pairs, ", ") + ")", nil
 }
