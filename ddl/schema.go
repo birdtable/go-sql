@@ -39,6 +39,7 @@ type Column struct {
 	Check string
 	// CheckIn is the CHECK one dialect is given in place of Check, for an
 	// expression the databases do not share; "" gives that dialect none.
+	// An entry for a dialect the table is never rendered in is never read.
 	CheckIn map[Dialect]string
 	// Identity says the database numbers the column: the table's whole
 	// primary key, an Integer, with no Default.

@@ -10,6 +10,9 @@ packages:
   - path: ddl
     role: library
     job: tables declared as Go data, rendered as the statements that make them in SQLite, PostgreSQL and DuckDB
+  - path: ddl/duckdbtest
+    role: test
+    job: ddl's statements run in a real DuckDB, from a module of its own, which alone takes the driver
   - path: write
     role: library
     job: the one writer of a database, over database/sql, which makes waiting writes in one transaction

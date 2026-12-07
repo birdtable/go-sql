@@ -187,11 +187,26 @@ linters:
             - $gostd
             - github.com/birdtable/go-sql/ddl$
             - modernc.org/sqlite$
+        layers-ddl/duckdbtest:
+          files: ["**/ddl/duckdbtest/*.go", "!$test"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/birdtable/go-sql/ddl$
+            - github.com/duckdb/duckdb-go/v2$
+        layers-ddl/duckdbtest-tests:
+          files: ["**/ddl/duckdbtest/*_test.go"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/birdtable/go-sql/ddl$
+            - github.com/duckdb/duckdb-go/v2$
         layers-no-row:
           files:
             - "$all"
             - "!**/write/*.go"
             - "!**/ddl/*.go"
+            - "!**/ddl/duckdbtest/*.go"
           deny:
             - pkg: github.com/birdtable/go-sql$
               desc: "a package with no row in layers.yaml imports nothing of the module"
