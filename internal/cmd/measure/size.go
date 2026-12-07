@@ -12,7 +12,7 @@ import (
 // change itself raises Ceiling to its measured count, in a commit that says what the added lines
 // are for. The module's size is held there so a pull request past the ceiling fails at its own head,
 // not at the tag.
-const Ceiling = 233
+const Ceiling = 997
 
 // Size counts the non-test Go lines of the module's packages the way `wc -l` of their files
 // does, one per newline: every .go file not named _test.go, outside internal/, tools/, testdata, a

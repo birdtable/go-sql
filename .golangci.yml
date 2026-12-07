@@ -175,10 +175,23 @@ linters:
             - $gostd
             - github.com/birdtable/go-sql/write$
             - modernc.org/sqlite$
+        layers-ddl:
+          files: ["**/ddl/*.go", "!$test"]
+          list-mode: strict
+          allow:
+            - $gostd
+        layers-ddl-tests:
+          files: ["**/ddl/*_test.go"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/birdtable/go-sql/ddl$
+            - modernc.org/sqlite$
         layers-no-row:
           files:
             - "$all"
             - "!**/write/*.go"
+            - "!**/ddl/*.go"
           deny:
             - pkg: github.com/birdtable/go-sql$
               desc: "a package with no row in layers.yaml imports nothing of the module"

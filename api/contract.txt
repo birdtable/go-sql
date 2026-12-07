@@ -1,3 +1,15 @@
+ddl	TestACheckKeepsWhatIsNotAColumn	all	A word of a CHECK that is a function, a literal or the prefix of one is not taken for the column of the same name.
+ddl	TestAGlobBecomesTheRegexpItMeans	all	For PostgreSQL a GLOB in a CHECK is the anchored regular expression it means.
+ddl	TestAKeyToATableNotGivenIsLeftOut	all	A foreign key is written only where the table it names is among those rendered.
+ddl	TestCheckGoldensNamesWhatIsStaleOrMissing	all	CheckGoldens names each golden file that is stale or missing, and no other.
+ddl	TestReferencesCountTheRowsWithNoParent	all	Each query of References counts the rows whose key names no row, and a key with a NULL column names none.
+ddl	TestRenderIsTheSameForTablesInAnyOrder	all	Render gives the same statements whatever order the tables come in.
+ddl	TestRenderRefusesWhatCannotBeMade	all	Render refuses a definition that a database could not make whole as written.
+ddl	TestRenderWritesTheGoldens	all	The statements for a schema are the bytes of its golden files.
+ddl	TestSQLiteChecksForeignKeysAtCommit	all	In SQLite a foreign key is checked at commit, on a connection that turns foreign_keys on.
+ddl	TestSQLiteRefusesWhatAColumnForbids	all	SQLite refuses a value of another type than the column's, and one its CHECK forbids.
+ddl	TestSQLiteRunsTheStatementsAgainAndNumbersRows	all	The statements run again on a database that has them, and an identity is numbered by the database.
+ddl	TestSQLiteTakesEveryKeywordAsAName	all	A table, column or index may be named for any SQLite keyword.
 write	TestATransactionHoldsAtMostMaxBatchWrites	all	A transaction holds at most Options.MaxBatch writes.
 write	TestAWriteThatFailsFailsAlone	all	A failed batch is rolled back and each of its writes is retried alone, so a write that fails fails alone, leaves nothing behind, and the others land.
 write	TestAWriteWhoseCallerGaveUpIsNotMade	all	A write whose context has ended before Do is not made, and Do answers the context's error.

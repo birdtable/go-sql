@@ -1,8 +1,8 @@
 # Runs go vet, go test, govulncheck and the release tier's other checks on GitHub's hosted runners,
 # for Linux, macOS and Windows on every pull request, every tag and by hand. A push
 # from a machine runs only hooks/pre-push, which checks what would leave (hatch leak) and gofmt (hatch fmt), and tests
-# nothing, so these jobs are where a change is tested. The test job is the one that needs a Mac, so
-# it is the run's one macOS job: the organization's repositories share five macOS jobs at once, and a
+# nothing, so these jobs are where a change is tested. The test and databases jobs need a Mac, so they
+# are the run's two macOS jobs: the organization's repositories share five macOS jobs at once, and a
 # job that waits for one can wait out its timeout. govulncheck and task ci read the code built for a
 # system by GOOS, so they run on Linux for darwin and windows too, and task ci on Windows as well.
 # It holds no secret, and its token reads the repository's contents alone. Every module is fetched
@@ -91,11 +91,49 @@ jobs:
             exit 1
           fi
 
-  # govulncheck over each module of the repo, for each system the test job runs on. A standard library
+  # databases runs ddl's statements in the two databases the test job has none of: DuckDB, through
+  # ddl/duckdbtest, a module of its own because its driver needs cgo, on Linux and macOS; and on Linux
+  # the runner's own PostgreSQL, which is given the golden twice and stops at the first error.
+  databases:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: DuckDB
+        run: |
+          go -C ddl/duckdbtest vet ./...
+          go -C ddl/duckdbtest test -count=1 -v ./...
+      - name: govulncheck ddl/duckdbtest
+        if: runner.os == 'Linux'
+        run: |
+          bin=$(go tool -modfile=tools/govulncheck.mod -n govulncheck)
+          "$bin" -C ddl/duckdbtest -test ./...
+      - name: PostgreSQL
+        if: runner.os == 'Linux'
+        run: |
+          sudo systemctl start postgresql.service
+          for run in 1 2; do
+            sudo -u postgres psql -v ON_ERROR_STOP=1 < ddl/testdata/postgres.sql
+          done
+
+  # govulncheck over the library's module and tools/gate, for each system the test job runs on. A standard library
   # advisory can reach one system alone (GO-2026-6604 reached Windows alone), and govulncheck reads
   # the files GOOS and GOARCH select, as go build does, so each system has a job of its own, on Linux:
   # linux/amd64, darwin/arm64 and windows/amd64, the systems and architectures of the test job's
-  # runners. Neither module has a cgo file, and darwin's standard library reads the same files with
+  # runners. Neither of the two modules it reads has a cgo file, and darwin's standard library reads the same files with
   # cgo on or off, so the job reads what a run on a Mac or on Windows read.
   govulncheck:
     strategy:
@@ -133,7 +171,7 @@ jobs:
           cache: false
       # govulncheck is the version tools/govulncheck.mod pins, as the release tier runs it. It exits
       # non-zero on any vulnerability the code calls, which fails the job; nothing is allowed past it.
-      # The root module, then tools/gate, the repo's one nested module. govulncheck is built for the
+      # The root module, then tools/gate, a nested one (ddl/duckdbtest is read by the databases job). govulncheck is built for the
       # runner, with no GOOS set, since go tool with GOOS set would build it for that system; then
       # GOOS and GOARCH name the system it reads.
       - name: govulncheck
@@ -157,7 +195,7 @@ jobs:
   # last tag and secrets the whole history, so the clone is whole; changelog parses every fragment
   # in .changes/unreleased. It runs on Windows too, which no GOOS on Linux stands for: there the
   # Taskfile's commands and the pinned tools run as a Windows contributor runs them. It does not run
-  # on macOS, whose hosted runners are few: the test job is the run's one macOS job. No other system is
+  # on macOS, whose hosted runners are few. No other system is
   # cross-built here.
   checks:
     strategy:
