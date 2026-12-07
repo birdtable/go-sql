@@ -8,7 +8,7 @@
 
 # go-sql
 
-One writer for a `database/sql` database, with group commit.
+One writer for a `database/sql` database, with group commit, and tables declared once as Go data.
 
 [![Latest Release](https://img.shields.io/github/v/release/birdtable/go-sql)](https://github.com/birdtable/go-sql/releases)
 [![Go Reference](https://pkg.go.dev/badge/github.com/birdtable/go-sql.svg)](https://pkg.go.dev/github.com/birdtable/go-sql)
@@ -17,7 +17,8 @@ One writer for a `database/sql` database, with group commit.
 Some databases take one writer at a time, and each commit waits for the disk. go-sql gives a program
 one writer for its database: each write is a function of a transaction, and the writes that wait at
 once share one commit. A write that fails fails alone, and the others land. `write` is for any
-`database/sql` database.
+`database/sql` database. `ddl` is for DuckDB, or for one schema across SQLite, PostgreSQL and
+DuckDB. For SQLite or PostgreSQL alone, Atlas is the better pick.
 
 ## Install
 
@@ -61,7 +62,7 @@ A `Commit` that returns an error is taken to have committed nothing. A database 
 can commit and then lose the reply, and the retry then makes those writes twice: on such a database,
 make each write safe to repeat.
 
-## What it promises
+## What `write` promises
 
 - A transaction holds at most `Options.MaxBatch` writes (256 where you don't say).
 - A failed batch is rolled back and each of its writes is retried alone, so a write fails alone and
@@ -75,10 +76,24 @@ make each write safe to repeat.
 
 - [`write`](https://pkg.go.dev/github.com/birdtable/go-sql/write): `New`, `Writer.Do`,
   `Writer.Close`, `Options`, `DefaultMaxBatch` and `ErrClosed`.
+- [`ddl`](https://pkg.go.dev/github.com/birdtable/go-sql/ddl): `Table` and its parts, `Render` for
+  `SQLite`, `Postgres` and `DuckDB`, `Goldens`, `CheckGoldens`, `References` and `RenderJSON`.
 
-`write` is built on the standard library's `database/sql`. The one module `go.mod` requires
-directly, [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite), is the database the tests
-run against; the library doesn't import it.
+```go
+statements, err := ddl.Render(ddl.SQLite, []ddl.Table{{
+	Name:       "events",
+	Columns:    []ddl.Column{{Name: "id", Type: ddl.Integer, Identity: true}, {Name: "name", Type: ddl.Text}},
+	PrimaryKey: []string{"id"},
+}})
+```
+
+Each statement may run again on a database that has what it makes. A table already there is left as
+it is: `ddl` does not migrate.
+
+`write` is built on the standard library's `database/sql`, and `ddl` on the standard library alone.
+The one module `go.mod` requires directly,
+[modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite), is the database the tests run against;
+the library doesn't import it.
 
 ## Platforms
 

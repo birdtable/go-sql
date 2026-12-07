@@ -1,0 +1,102 @@
+package ddl_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/birdtable/go-sql/ddl"
+)
+
+// What it costs when this fails: a definition that cannot be made as written is
+// rendered, and IF NOT EXISTS or the database leaves part of it out.
+func TestRenderRefusesWhatCannotBeMade(t *testing.T) {
+	t.Parallel()
+	two := "2"
+	id := ddl.Column{Name: "id", Type: ddl.Integer}
+	one := func(change func(*ddl.Table)) []ddl.Table {
+		table := ddl.Table{Name: "a", Columns: []ddl.Column{id}, PrimaryKey: []string{"id"}}
+		change(&table)
+		return []ddl.Table{table}
+	}
+	column := func(c ddl.Column) []ddl.Table {
+		return one(func(t *ddl.Table) { t.Columns = append(t.Columns, c) })
+	}
+	index := func(ix ddl.Index) []ddl.Table {
+		return one(func(t *ddl.Table) { t.Indexes = []ddl.Index{ix} })
+	}
+	key := func(k ddl.ForeignKey) []ddl.Table {
+		return one(func(t *ddl.Table) {
+			t.Columns = append(t.Columns, ddl.Column{Name: "b", Type: ddl.Integer})
+			t.ForeignKeys = []ddl.ForeignKey{k}
+		})
+	}
+	for want, tables := range map[string][]ddl.Table{
+		`"A" is not a name`:           one(func(t *ddl.Table) { t.Name = "A" }),
+		"a is named twice":            index(ddl.Index{Name: "a", Columns: []string{"id"}}),
+		"a_pkey is named twice":       index(ddl.Index{Name: "a_pkey", Columns: []string{"id"}}),
+		"no columns":                  one(func(t *ddl.Table) { t.Columns, t.PrimaryKey = nil, nil }),
+		`column "id" is misnamed`:     column(id),
+		`has type "uuid"`:             column(ddl.Column{Name: "b", Type: "uuid"}),
+		"a bool with a CHECK":         column(ddl.Column{Name: "b", Type: ddl.Bool, Check: "b = 1"}),
+		"defaults to 2":               column(ddl.Column{Name: "b", Type: ddl.Bool, Default: &two}),
+		"identity b":                  column(ddl.Column{Name: "b", Type: ddl.Integer, Identity: true}),
+		"covers no column":            index(ddl.Index{Name: "i"}),
+		"a has no column z":           index(ddl.Index{Name: "i", Columns: []string{"z"}}),
+		"pairs 1 columns with 0":      key(ddl.ForeignKey{Columns: []string{"b"}, Ref: "a"}),
+		"neither its primary key nor": key(ddl.ForeignKey{Columns: []string{"b"}, Ref: "a", RefColumns: []string{"b"}}),
+	} {
+		if _, err := ddl.Render(ddl.SQLite, tables); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want an error saying %q, got %v", want, err)
+		}
+	}
+	if _, err := ddl.Render(nil, nil); err == nil {
+		t.Error("no dialect was taken")
+	}
+	late := column(ddl.Column{Name: "b", Type: ddl.Time, Default: &two})
+	if _, err := ddl.Render(ddl.DuckDB, late); err == nil || !strings.Contains(err.Error(), "DuckDB is not given") {
+		t.Errorf("DuckDB took a time with a default: %v", err)
+	}
+	if _, err := ddl.Render(ddl.SQLite, late); err != nil {
+		t.Errorf("SQLite refused a time with a default: %v", err)
+	}
+}
+
+// What it costs when this fails: one table of a schema cannot be rendered
+// without the tables its keys name, or is given a key to a table not there.
+func TestAKeyToATableNotGivenIsLeftOut(t *testing.T) {
+	t.Parallel()
+	loans := library()[2:]
+	for name, d := range map[string]ddl.Dialect{"SQLite": ddl.SQLite, "Postgres": ddl.Postgres} {
+		statements, err := ddl.Render(d, loans)
+		if err != nil {
+			t.Fatal(err)
+		}
+		all := strings.Join(statements, "\n")
+		if strings.Contains(all, "REFERENCES books") || !strings.Contains(all, "REFERENCES loans") {
+			t.Errorf("%s: want the key to loans alone:\n%s", name, all)
+		}
+	}
+	if got := ddl.References(loans); len(got) != 1 {
+		t.Errorf("%d references, want the one to loans", len(got))
+	}
+}
+
+// What it costs when this fails: an expression written for one database is
+// given to another, which refuses the table.
+func TestCheckInReplacesTheCheckForItsDialectAlone(t *testing.T) {
+	t.Parallel()
+	tables := []ddl.Table{{Name: "a", Columns: []ddl.Column{{
+		Name: "n", Type: ddl.Integer, Check: "n > 0",
+		CheckIn: map[ddl.Dialect]string{ddl.DuckDB: "n > 1", ddl.Postgres: ""},
+	}}}}
+	for d, want := range map[ddl.Dialect]string{ddl.SQLite: "CHECK (n > 0)", ddl.DuckDB: "CHECK (n > 1)", ddl.Postgres: ""} {
+		statements, err := ddl.Render(d, tables)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := strings.Join(statements, "\n")
+		if (want == "" && strings.Contains(got, "CHECK")) || !strings.Contains(got, want) {
+			t.Errorf("%T: want %q:\n%s", d, want, got)
+		}
+	}
+}

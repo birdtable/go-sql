@@ -175,10 +175,38 @@ linters:
             - $gostd
             - github.com/birdtable/go-sql/write$
             - modernc.org/sqlite$
+        layers-ddl:
+          files: ["**/ddl/*.go", "!$test"]
+          list-mode: strict
+          allow:
+            - $gostd
+        layers-ddl-tests:
+          files: ["**/ddl/*_test.go"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/birdtable/go-sql/ddl$
+            - modernc.org/sqlite$
+        layers-ddl/duckdbtest:
+          files: ["**/ddl/duckdbtest/*.go", "!$test"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/birdtable/go-sql/ddl$
+            - github.com/duckdb/duckdb-go/v2$
+        layers-ddl/duckdbtest-tests:
+          files: ["**/ddl/duckdbtest/*_test.go"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/birdtable/go-sql/ddl$
+            - github.com/duckdb/duckdb-go/v2$
         layers-no-row:
           files:
             - "$all"
             - "!**/write/*.go"
+            - "!**/ddl/*.go"
+            - "!**/ddl/duckdbtest/*.go"
           deny:
             - pkg: github.com/birdtable/go-sql$
               desc: "a package with no row in layers.yaml imports nothing of the module"
@@ -447,3 +475,8 @@ linters:
       - path: (^|/)tools/gate/[^/]+\.go$
         linters: [errcheck]
         text: "Error return value of `fmt\\.Fprint(f|ln)?` is not checked"
+      # go.layout.3: ddl/duckdbtest is a test module of its own, so the library requires no cgo driver,
+      # and a replace to ../.. gives it this tree's ddl to test. Nothing imports the module.
+      - path: ^ddl/duckdbtest/go\.mod$
+        linters: [gomoddirectives]
+        text: "local replacement are not allowed: github\\.com/birdtable/go-sql$"

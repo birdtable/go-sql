@@ -1,5 +1,6 @@
-# Runs the release tier, `task release`, at one commit, once on each of Linux, Windows and macOS, by
-# hand alone: never on a push, a tag or a pull request. It is the release's proof that the tier
+# Runs the release tier, `task release`, at one commit, once on each of Linux, Windows and macOS, and
+# test.yml's databases job on Linux and macOS: by hand alone, never on a push, a tag or a pull
+# request. It is the release's proof that the tier
 # passes on all three systems, dispatched at the commit to be tagged, before or after the tag. It
 # publishes nothing, makes no tag, uploads nothing and holds no secret; its token reads the
 # repository's contents alone. Every module is fetched through the public Go module proxy, as
@@ -89,3 +90,68 @@ jobs:
           echo "secrets-staged: a fresh checkout has nothing staged, so it scans no file here; secrets scans every commit" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: task release
         run: go tool -modfile=tools/task.mod task release
+
+  # test.yml's databases job at the same sha: task release runs neither DuckDB nor PostgreSQL.
+  databases:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: sha is a full commit sha
+        env:
+          SHA: ${{ inputs.sha }}
+          LC_ALL: C
+        run: |
+          refuse() { echo "sha is not a full commit sha (40 lower-case hex digits), so nothing runs"; exit 1; }
+          case "$SHA" in
+            *[!0-9a-f]*) refuse ;;
+            *) if [ "${#SHA}" -ne 40 ]; then refuse; fi ;;
+          esac
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - name: the tree is the sha's
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          head=$(git rev-parse HEAD)
+          echo "release tier at $head"
+          if [ "$head" != "$SHA" ]; then
+            echo "the checkout is at $head, not $SHA, so the tier does not run"
+            exit 1
+          fi
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: DuckDB
+        run: |
+          go -C ddl/duckdbtest vet ./...
+          go -C ddl/duckdbtest test -count=1 -v ./...
+      # The repo's lint rules over the test module, its own layer rows among them.
+      - name: lint ddl/duckdbtest
+        if: runner.os == 'Linux'
+        run: |
+          bin=$(go tool -modfile=tools/golangci-lint.mod -n golangci-lint)
+          cd ddl/duckdbtest
+          "$bin" run --config ../../.golangci.yml ./...
+      - name: govulncheck ddl/duckdbtest
+        if: runner.os == 'Linux'
+        run: |
+          bin=$(go tool -modfile=tools/govulncheck.mod -n govulncheck)
+          "$bin" -C ddl/duckdbtest -test ./...
+      - name: PostgreSQL
+        if: runner.os == 'Linux'
+        run: |
+          sudo systemctl start postgresql.service
+          for run in 1 2; do
+            sudo -u postgres psql -v ON_ERROR_STOP=1 < ddl/testdata/postgres.sql
+          done
+          sudo -u postgres psql -v ON_ERROR_STOP=1 < ddl/testdata/postgres_views.sql
