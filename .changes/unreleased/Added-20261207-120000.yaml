@@ -1,3 +1,0 @@
-kind: Added
-body: 'write: the one writer of a database over database/sql, with group commit: `New`, `Do`, `Close`, `Options`, `DefaultMaxBatch` and `ErrClosed`. It imports no driver.'
-time: 2026-12-07T12:00:00Z

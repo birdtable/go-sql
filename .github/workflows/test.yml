@@ -1,5 +1,5 @@
 # Runs go vet, go test, govulncheck and the release tier's other checks on GitHub's hosted runners,
-# for Linux, macOS and Windows on every pull request, every push to main, every tag and by hand. A push
+# for Linux, macOS and Windows on every pull request, every tag and by hand. A push
 # from a machine runs only hooks/pre-push, which checks what would leave (hatch leak) and gofmt (hatch fmt), and tests
 # nothing, so these jobs are where a change is tested. The test job is the one that needs a Mac, so
 # it is the run's one macOS job: the organization's repositories share five macOS jobs at once, and a
@@ -12,14 +12,14 @@ name: test
 
 on:
   pull_request:
+  # No push to main runs it: a landed pull request's tree is the one its own run proved.
   push:
-    branches: [main]
     # A release's proof is every job at the tagged commit. This repo tags only its root module,
     # as v<major>.<minor>.<patch>.
     tags: ['v*']
   workflow_dispatch:
 
-# A newer push to the same branch, pull request or tag cancels the run it supersedes, so that run's
+# A newer run for the same branch, pull request or tag cancels the run it supersedes, so that run's
 # runners go back to the pool.
 concurrency:
   group: test-${{ github.ref }}

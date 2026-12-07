@@ -76,18 +76,15 @@ make each write safe to repeat.
 - [`write`](https://pkg.go.dev/github.com/birdtable/go-sql/write): `New`, `Writer.Do`,
   `Writer.Close`, `Options`, `DefaultMaxBatch` and `ErrClosed`.
 
-## Systems
+`write` is built on the standard library's `database/sql`. The one module `go.mod` requires
+directly, [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite), is the database the tests
+run against; the library doesn't import it.
 
-| System | In CI |
-|---|---|
-| linux/amd64 | tested (ubuntu-latest) |
-| darwin/arm64 | tested (macos-latest) |
-| windows/amd64 | tested (windows-latest) |
-| linux/arm64 | built and vetted, not tested |
-| darwin/amd64 | built and vetted, not tested |
-| windows/arm64 | built and vetted, not tested |
+## Platforms
 
-No file of the library is limited to some systems.
+Linux, macOS and Windows, with nothing that differs between them. It's tested on Linux (amd64),
+macOS (arm64) and Windows (amd64). On Linux (arm64), macOS (amd64) and Windows (arm64) it builds,
+but isn't tested.
 
 ## Stability
 
