@@ -91,8 +91,9 @@ Each statement may run again on a database that has what it makes. A table alrea
 it is: `ddl` does not migrate.
 
 `write` is built on the standard library's `database/sql`, and `ddl` on the standard library alone.
-The one module `go.mod` requires directly, [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite), is the database the tests
-run against; the library doesn't import it.
+The one module `go.mod` requires directly,
+[modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite), is the database the tests run against;
+the library doesn't import it.
 
 ## Platforms
 
