@@ -1,0 +1,12 @@
+# Each package of github.com/birdtable/go-sql that imports another of the module, or that is held to
+# what it imports: its role and its job. What each may import, and what its tests may import, are its
+# two layers-<path> rules in .golangci.yml, which lint holds every file to; a package not listed here
+# has no rule but layers-no-row, and imports nothing of the module. A package added here takes its two
+# rules there, its folder in layers-no-row's files and its planted package under gate/layers/testdata,
+# in the same commit. write imports nothing past the standard library, no database driver either, and
+# has a row so that it stays that way: only its tests import one.
+module: github.com/birdtable/go-sql
+packages:
+  - path: write
+    role: library
+    job: the one writer of a database, over database/sql, which makes waiting writes in one transaction

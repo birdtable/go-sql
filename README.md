@@ -1,0 +1,111 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/mark/go-sql-banner-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/mark/go-sql-banner-light.svg">
+    <img src="docs/mark/go-sql-banner-light.svg" width="264" alt="go-sql: a database drum with a coral lid, then a coral bird in flight and the name">
+  </picture>
+</p>
+
+# go-sql
+
+One writer for a `database/sql` database, with group commit.
+
+[![Latest Release](https://img.shields.io/github/v/release/birdtable/go-sql)](https://github.com/birdtable/go-sql/releases)
+[![Go Reference](https://pkg.go.dev/badge/github.com/birdtable/go-sql.svg)](https://pkg.go.dev/github.com/birdtable/go-sql)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
+Some databases take one writer at a time, and each commit waits for the disk. go-sql gives a program
+one writer for its database: each write is a function of a transaction, and the writes that wait at
+once share one commit. A write that fails fails alone, and the others land. `write` is for any
+`database/sql` database.
+
+## Install
+
+```sh
+go get github.com/birdtable/go-sql
+```
+
+go-sql needs Go 1.27 or later, and a `database/sql` driver of your choosing: it imports none.
+
+## Quick start
+
+```go
+// record writes one event. Every goroutine of a program shares the one Writer.
+func record(ctx context.Context, w *write.Writer, name string) error {
+	return w.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO events (name) VALUES (?)`, name)
+		return err
+	})
+}
+
+// recordAll records names at once through one writer on db, a *sql.DB you opened with your driver.
+// A program keeps its writer for as long as it writes, and closes it before it closes the database.
+func recordAll(ctx context.Context, db *sql.DB, names []string) error {
+	w := write.New(db, write.Options{})
+	errs := make([]error, len(names))
+	var wg sync.WaitGroup
+	for i, name := range names {
+		wg.Go(func() { errs[i] = record(ctx, w, name) })
+	}
+	wg.Wait()
+	return errors.Join(append(errs, w.Close())...)
+}
+```
+
+`Do` returns once the write has committed, or with its error. The function may run more than once,
+when another write of its batch failed, so whatever it does outside the transaction must be safe to
+do again. It must not call `Do` or `Close` of the same writer, and must not commit or roll back the
+transaction. A panic in it ends the program: no caller's `recover` reaches the writer's goroutine.
+
+A `Commit` that returns an error is taken to have committed nothing. A database reached over a network
+can commit and then lose the reply, and the retry then makes those writes twice: on such a database,
+make each write safe to repeat.
+
+## What it promises
+
+- A transaction holds at most `Options.MaxBatch` writes (256 where you don't say).
+- A failed batch is rolled back and each of its writes is retried alone, so a write fails alone and
+  the others land.
+- `Close` commits what is queued, and a later write is refused with `ErrClosed`. It does not close
+  the database.
+- One caller's context never cancels another's write. A caller that stops waiting does not take its
+  write back: one already queued is committed with the rest.
+
+## What's inside
+
+- [`write`](https://pkg.go.dev/github.com/birdtable/go-sql/write): `New`, `Writer.Do`,
+  `Writer.Close`, `Options`, `DefaultMaxBatch` and `ErrClosed`.
+
+## Systems
+
+| System | In CI |
+|---|---|
+| linux/amd64 | tested (ubuntu-latest) |
+| darwin/arm64 | tested (macos-latest) |
+| windows/amd64 | tested (windows-latest) |
+| linux/arm64 | built and vetted, not tested |
+| darwin/amd64 | built and vetted, not tested |
+| windows/arm64 | built and vetted, not tested |
+
+No file of the library is limited to some systems.
+
+## Stability
+
+v0: the API may change between minor versions. [`api/contract.txt`](api/contract.txt) lists what a
+program may rely on, one promise a line, each held by a test.
+
+## Contributing
+
+Bug reports, feature requests and pull requests are welcome, through the
+[issue forms](https://github.com/birdtable/go-sql/issues/new/choose) and pull requests. They are
+read as time allows, and no answer time is promised. [CONTRIBUTING.md](CONTRIBUTING.md) says how to
+run the tests.
+
+## Security
+
+Please don't report a vulnerability in a public issue. [SECURITY.md](SECURITY.md) says how to
+report one privately, through GitHub's private vulnerability reporting.
+
+## License
+
+[Apache-2.0](LICENSE). See also [NOTICE](NOTICE).

@@ -1,0 +1,226 @@
+# Runs go vet, go test, govulncheck and the release tier's other checks on GitHub's hosted runners,
+# for Linux, macOS and Windows on every pull request, every push to main, every tag and by hand. A push
+# from a machine runs only hooks/pre-push, which checks what would leave (hatch leak) and gofmt (hatch fmt), and tests
+# nothing, so these jobs are where a change is tested. The test job is the one that needs a Mac, so
+# it is the run's one macOS job: the organization's repositories share five macOS jobs at once, and a
+# job that waits for one can wait out its timeout. govulncheck and task ci read the code built for a
+# system by GOOS, so they run on Linux for darwin and windows too, and task ci on Windows as well.
+# It holds no secret, and its token reads the repository's contents alone. Every module is fetched
+# through the public Go module proxy, as a program that imports go-sql fetches them, and nothing is
+# kept in the Actions cache.
+name: test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    # A release's proof is every job at the tagged commit. This repo tags only its root module,
+    # as v<major>.<minor>.<patch>.
+    tags: ['v*']
+  workflow_dispatch:
+
+# A newer push to the same branch, pull request or tag cancels the run it supersedes, so that run's
+# runners go back to the pool.
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every system on every run, pull requests included: the push from a machine tests nothing,
+        # so a pull request is tested on Linux, macOS and Windows at its own head.
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    # No GOFLAGS or GOPROXY: go's defaults, -mod=readonly and the public proxy, so a go.mod or go.sum
+    # that needs tidying is refused here rather than quietly changed on the runner.
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The whole history and its tags, not one commit, as the checks job reads it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: go vet
+        run: go vet ./...
+      # go test runs as the release tier runs it, with the race detector, in shuffled order and never
+      # from the test cache, and writes its events as JSON for the step after it to count.
+      - name: go test
+        id: test
+        run: |
+          race=-race
+          if [ "$(go env CGO_ENABLED)" != 1 ]; then
+            race=
+          fi
+          echo "GO_TEST_RACE=${race:-off}" >> "$GITHUB_ENV"
+          go test -json $race -shuffle=on -count=1 ./... > "$RUNNER_TEMP/go-test.json"
+      # Counts the passed, failed and skipped tests into the log and the job summary, prints each
+      # failed or skipped test's own output, and is red on any failure and on any skip: a test that
+      # skips on a runner proves nothing there. No test is left out by -skip: no test of this module
+      # runs the repo's own tooling, which lives in tools/gate, a module of its own.
+      - name: test counts
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        env:
+          TEST_OUTCOME: ${{ steps.test.outcome }}
+        run: |
+          events="$RUNNER_TEMP/go-test.json"
+          count() { jq -R -n --arg a "$1" '[inputs | fromjson? | select(.Test != null and .Action == $a)] | length' "$events" | tr -d '\r'; }
+          passed=$(count pass)
+          failed=$(count fail)
+          skipped=$(count skip)
+          jq -R -n -r '[inputs | fromjson? | select(.Test != null)] as $e
+            | ($e | map(select(.Action == "fail" or .Action == "skip") | .Package + " " + .Test)) as $bad
+            | $e[] | select(.Action == "output") | select((.Package + " " + .Test) as $k | any($bad[]; . == $k)) | .Output' "$events" | tr -d '\r'
+          jq -R -n -r '[inputs | fromjson? | select(.Test == null and .Action == "fail")] | .[] | "FAIL " + .Package' "$events" | tr -d '\r'
+          line="tests: $passed passed, $failed failed, $skipped skipped (race $GO_TEST_RACE)"
+          echo "$line"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$TEST_OUTCOME" != success ] || [ "$failed" -ne 0 ] || [ "$skipped" -ne 0 ] || [ "$passed" -eq 0 ]; then
+            exit 1
+          fi
+
+  # govulncheck over each module of the repo, for each system the test job runs on. A standard library
+  # advisory can reach one system alone (GO-2026-6604 reached Windows alone), and govulncheck reads
+  # the files GOOS and GOARCH select, as go build does, so each system has a job of its own, on Linux:
+  # linux/amd64, darwin/arm64 and windows/amd64, the systems and architectures of the test job's
+  # runners. Neither module has a cgo file, and darwin's standard library reads the same files with
+  # cgo on or off, so the job reads what a run on a Mac or on Windows read.
+  govulncheck:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+          - goos: windows
+            goarch: amd64
+    name: govulncheck (${{ matrix.goos }}/${{ matrix.goarch }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    # The standard library govulncheck checks is the toolchain's that runs it. With GOTOOLCHAIN
+    # local in its environment, setup-go installs the version of go.mod's go line, never of a
+    # toolchain line go.mod may hold (the test job's setup-go takes that one), and local holds
+    # every go command here to it, not to one that tools/govulncheck.mod's own toolchain line
+    # would switch to. So this job checks the go line's standard library, a caller's floor: a
+    # fix in a later toolchain clears it only once the go line moves to that version, and a
+    # toolchain line alone does not.
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # govulncheck is the version tools/govulncheck.mod pins, as the release tier runs it. It exits
+      # non-zero on any vulnerability the code calls, which fails the job; nothing is allowed past it.
+      # The root module, then tools/gate, the repo's one nested module. govulncheck is built for the
+      # runner, with no GOOS set, since go tool with GOOS set would build it for that system; then
+      # GOOS and GOARCH name the system it reads.
+      - name: govulncheck
+        env:
+          TARGET_GOOS: ${{ matrix.goos }}
+          TARGET_GOARCH: ${{ matrix.goarch }}
+        run: |
+          go version
+          bin=$(go tool -modfile=tools/govulncheck.mod -n govulncheck)
+          echo "govulncheck for $TARGET_GOOS/$TARGET_GOARCH"
+          GOOS=$TARGET_GOOS GOARCH=$TARGET_GOARCH "$bin" ./...
+          GOOS=$TARGET_GOOS GOARCH=$TARGET_GOARCH "$bin" -C tools/gate ./...
+
+  # checks is task ci: the release tier's members but test and vuln, which are the jobs above, and
+  # secrets-staged, which reads staged files and has none here. These
+  # were the push tier's members, which a push from a machine no longer runs. vet, build, lint,
+  # gate-vet, gate-lint, api, licenses and notice-check set GOOS for linux, darwin and windows, so
+  # one run on Linux checks all three. layers sets linux and windows on every runner, as it did on
+  # macOS, and lint's depguard holds darwin's files to the same rows. GOOS is not set around task ci,
+  # which would build task and each pinned tool for a system the runner cannot run. api reads the
+  # last tag and secrets the whole history, so the clone is whole; changelog parses every fragment
+  # in .changes/unreleased. It runs on Windows too, which no GOOS on Linux stands for: there the
+  # Taskfile's commands and the pinned tools run as a Windows contributor runs them. It does not run
+  # on macOS, whose hosted runners are few: the test job is the run's one macOS job. No other system is
+  # cross-built here.
+  checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # task ci's members each have a time limit sized for a warm cache, and go-task starts them
+      # together, so the first member to build on a cold runner pays for the whole build inside its
+      # own limit. This step does that build once, outside every limit, each part with the
+      # environment its members use, since CGO_ENABLED is part of a cached executable's key:
+      # - the modules, the root's and tools/gate's;
+      # - each pinned tool, as the Taskfile starts it, with the shell's CGO_ENABLED (task, actionlint,
+      #   changie, gitleaks, go-licenses), golangci-lint with CGO_ENABLED=0 as well, as tools/gate
+      #   starts it for lint, gate-lint and layers, and apidiff and apigate with it too (api);
+      # - the executables go run caches, with CGO_ENABLED=0: tools/gate (lint, gate-lint, layers,
+      #   build, notice-check, contract), internal/cmd/measure (size, and notice-check through the
+      #   gate) and internal/contract/removed (contract). Each is built by a run that only asks for
+      #   its usage, which it prints and runs no check; any other output, a build error among them,
+      #   fails the step;
+      # - tools/gate's test binary, with CGO_ENABLED=0, compiled and not run;
+      # - the standard library and the module for each system vet, build and gate-vet read.
+      # Nothing is kept between runs: the caches are this job's own.
+      - name: warm the module and build caches
+        run: |
+          go mod download
+          go -C tools/gate mod download
+          for m in tools/*.mod; do
+            go tool -modfile="$m" -n "$(basename "$m" .mod)" > /dev/null
+          done
+          for t in golangci-lint apidiff apigate; do
+            CGO_ENABLED=0 go tool -modfile="tools/$t.mod" -n "$t" > /dev/null
+          done
+          usage() {
+            if out=$(CGO_ENABLED=0 "$@" 2>&1); then
+              return 0
+            fi
+            case $out in
+              "gate: a step is the first argument"* | "measure takes one word"* | "usage: removed"*) ;;
+              *) printf '%s\n' "$out"; return 1 ;;
+            esac
+          }
+          usage go -C tools/gate run .
+          usage go run ./internal/cmd/measure
+          usage go run ./internal/contract/removed
+          mkdir -p "$RUNNER_TEMP/warm"
+          CGO_ENABLED=0 go -C tools/gate test -c -o "$RUNNER_TEMP/warm/" ./...
+          for p in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            CGO_ENABLED=0 GOOS=${p%/*} GOARCH=${p#*/} go build std ./...
+            CGO_ENABLED=0 GOOS=${p%/*} GOARCH=${p#*/} go -C tools/gate build -o "$RUNNER_TEMP/warm/gate-${p%/*}-${p#*/}" .
+          done
+      - name: fmt, vet, lint, gate-vet, gate-lint, layers, workflows, taskfile, build, api, secrets, verify, licenses, notice-check, size, changelog
+        run: go tool -modfile=tools/task.mod task ci

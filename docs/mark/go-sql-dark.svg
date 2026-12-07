@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t d">
+  <title id="t">go-sql</title>
+  <desc id="d">A database drum, its lid in coral.</desc>
+  <rect width="256" height="256" rx="56" fill="#FFF6EC"/><g transform="translate(128 128) scale(1.6) translate(-180 -150)"><path d="M148 120 V180 A32 10 0 0 0 212 180 V120 M148 150 A32 10 0 0 0 212 150" fill="none" stroke="#22264A" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/><ellipse cx="180" cy="120" rx="32" ry="10" fill="none" stroke="#E8735A" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/></g>
+</svg>

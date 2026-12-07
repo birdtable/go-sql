@@ -1,0 +1,303 @@
+version: "3"
+
+# The tools are pinned in tools/<tool>.mod and built by go tool on first use;
+# nothing is installed on the machine. A tier is a task whose members run together
+# (deps:), each member with a timeout: on its cmds line, go-run's, never under a minute
+# and at least three times the member's measured time, so a first run that builds the
+# pinned tool fits too. A member waits only for one it needs; none of these needs
+# another, so none waits. The commit and release tiers' budget step is tools/gate's budget, which has
+# hatch budget hold the tier's elapsed seconds to its budget in budgets.yaml. The push tier tests
+# nothing and no step judges its time: it is hatch leak, what a push would publish, and hatch fmt,
+# and CI runs the tests and the release tier's checks on every pull request (.github/workflows/test.yml).
+# hatch is pinned in tools/hatch.mod and called through go tool, as
+# test calls hatch tests.
+#
+# CGO_ENABLED is written in front of each command that builds or tests, 0 for vet,
+# build and lint and 1 for the race test, because a value in the shell beats one in
+# this file's env. The tests' GORACE gets atexit_sleep_ms=0 after whatever the shell
+# gives it: the tests start the race-built test binary as their helpers, and each
+# helper's exit would otherwise be held a second.
+
+env:
+  GOWORK: "off"
+
+# GATE is tools/gate, the Go a member calls where it had pipes, awk, grep, shell loops or a temporary
+# file joined in shell: a module of its own, so go-sql's go.mod, lint and
+# layer rows leave it out. task taskfile holds this file to Go, by go-testkit's taskfile check.
+vars:
+  TOOL: go tool -modfile=tools
+  GATE: CGO_ENABLED=0 go -C tools/gate run . -top {{.ROOT_DIR}}
+  # BUDGET is tools/gate's budget step, with no CGO_ENABLED in front: the step runs hatch and the
+  # tier's members, which take the caller's environment unchanged, so a tool a member builds with
+  # no CGO_ENABLED of its own is the one the cache holds.
+  BUDGET: go -C tools/gate run . -top {{.ROOT_DIR}} budget
+  GORACE_TESTS: '${GORACE:+$GORACE }atexit_sleep_ms=0'
+
+tasks:
+  default:
+    desc: list the tasks
+    cmds:
+      - go tool -modfile=tools/task.mod task --list
+
+  hooks:
+    desc: arm this clone, from main, and again after main moves - origin/main's hooks/ and its pinned hatch installed in the git dir, core.hooksPath there; its worktrees share it
+    cmds:
+      - cmd: '{{.TOOL}}/hatch.mod hatch hook arm'
+        timeout: 5m
+
+  fmt:
+    desc: fail on a file gofmt would change
+    cmds:
+      - cmd: |
+          out=$(gofmt -l .)
+          if [ -n "$out" ]; then echo "gofmt would change:"; echo "$out"; exit 1; fi
+        timeout: 1m
+
+  vet:
+    desc: go vet for each system
+    cmds:
+      - for: { matrix: { OS: [linux, darwin, windows], ARCH: [amd64, arm64] } }
+        cmd: CGO_ENABLED=0 GOOS={{.ITEM.OS}} GOARCH={{.ITEM.ARCH}} go vet ./...
+        timeout: 5m
+
+  # taskfile holds this file to Go: go-testkit's taskfile check
+  # (taskfile/v0.1.0), run as tools/gate's test, fails on a shell utility, a pipe, a redirection to or
+  # from a file, a shell loop, a /tmp path or a path joined in shell in any command here. A command
+  # kept in shell would be a line of taskfile-exceptions.txt with its reason; none is.
+  taskfile:
+    desc: Taskfile.yml calls Go, by go-testkit's taskfile check
+    cmds:
+      - cmd: CGO_ENABLED=0 go -C tools/gate test -count=1 ./...
+        timeout: 5m
+
+  # build builds tools/gate too, on the same six, by the gate step of that name: go build of its lone
+  # main package writes a binary, so the step builds each into a folder of the system's temporary
+  # folder and removes it, and nothing lands in the tree.
+  build:
+    desc: go build for each system, of the module and of tools/gate
+    cmds:
+      - for: { matrix: { OS: [linux, darwin, windows], ARCH: [amd64, arm64] } }
+        cmd: CGO_ENABLED=0 GOOS={{.ITEM.OS}} GOARCH={{.ITEM.ARCH}} go build ./...
+        timeout: 5m
+      - cmd: '{{.GATE}} build'
+        timeout: 5m
+
+  # lint's timeout is 20m: on a cold Windows release runner its three golangci-lint runs share 4 cores
+  # with the race tests, and 10m was too short there.
+  lint:
+    desc: golangci-lint for each of the three systems, run together
+    cmds:
+      - cmd: '{{.GATE}} lint'
+        timeout: 20m
+
+  # gate-vet and gate-lint read tools/gate, a module of its own that no ./... of the module reads, for
+  # each system as vet and lint read the module, so a file of it built for one system alone fails the
+  # release tier and CI on any host. gate-lint lints by the top's .golangci.yml, whose This-repo rows for
+  # tools/gate are each one linter and one reason. They are the release tier's members and CI's, not
+  # the commit tier's, whose wall row is 2 s; build builds tools/gate too.
+  gate-vet:
+    desc: go vet of tools/gate for each system
+    cmds:
+      - for: { matrix: { OS: [linux, darwin, windows], ARCH: [amd64, arm64] } }
+        cmd: CGO_ENABLED=0 GOOS={{.ITEM.OS}} GOARCH={{.ITEM.ARCH}} go -C tools/gate vet ./...
+        timeout: 5m
+
+  gate-lint:
+    desc: golangci-lint of tools/gate for each of the three systems, run together
+    cmds:
+      - cmd: '{{.GATE}} lint-gate'
+        timeout: 20m
+
+  # layers holds the layer rows of .golangci.yml red. Each planted package under
+  # gate/layers/testdata is named a row of layers.yaml by its folder, or none (norow), and each of its
+  # imports that the row does not allow ends in "// want <rule>". depguard alone lints them, and the
+  # file, line and rule of each issue it gives must be those of the want lines, no more and no fewer:
+  # a rule that lets a planted import through, or names another rule, or a fixture that fails to load,
+  # is red. go list loads a testdata folder only when it is named, so the folders are the ones the
+  # want lines are in. Then depguard alone lints the module on linux and windows with the tags the
+  # lint task builds without, live and race, so a file built only with one of them is held to its
+  # row too. Its timeout is 10m: on a cold release runner golangci-lint loads the module three times
+  # beside the race tests, and 5m was too short there.
+  layers:
+    desc: depguard's layer rows go red on each planted import, naming the rule, and hold the files behind the live and race tags
+    cmds:
+      - cmd: '{{.GATE}} layers'
+        timeout: 10m
+
+  # test is judged by hatch tests: a failure, no test run, or any test skipped is red, the
+  # skipped named. It holds the stream, prints it on a red and drops it on a green, and kills the
+  # run, tree and all, at its --timeout. go test's own -timeout is under hatch's and hatch's under
+  # the member's, so a test that hangs is reported by go test, with every goroutine's stack, before
+  # either kills the run. hatch counts leaf tests only, so a parent that calls t.Skip after its
+  # subtests passed is not red here, as it was under the grep this replaced; go-sql has none.
+  test:
+    desc: the whole suite with the race detector, shuffled, and no skip, judged by hatch tests; the release tier's, and every native run's
+    cmds:
+      - cmd: GORACE="{{.GORACE_TESTS}}" CGO_ENABLED=1 {{.TOOL}}/hatch.mod hatch tests --timeout 9m --red-when failed,none-ran,any-skipped --green-word passed --red-word failed -count=1 -race -shuffle=on -timeout 8m ./...
+        timeout: 10m
+
+  # gitleaks git passes, having scanned 0 commits, where git reads no history:
+  # a tree taken from a tarball, or a .git it may not read. So secrets asks git
+  # first, by git's own exit, and fails with a line that says why; gitleaks'
+  # own exit then decides the scan.
+  secrets:
+    desc: gitleaks over the committed history. Fails where this tree has no history of its own to scan.
+    cmds:
+      - cmd: |
+          why=""
+          if ! top="$(git rev-parse --show-cdup 2>/dev/null)"; then
+            why="git reads no repository here (no .git, or one it may not read)"
+          elif [ -n "$top" ]; then
+            why="the repository git reads is a folder above this tree, not the tree's own"
+          elif ! git rev-parse --verify --quiet 'HEAD^{commit}' >/dev/null; then
+            why="the repository has no commit"
+          fi
+          if [ -n "$why" ]; then
+            echo "secrets: no history to scan: $why, and gitleaks would pass having scanned 0 commits" >&2
+            exit 1
+          fi
+        timeout: 1m
+      - cmd: '{{.TOOL}}/gitleaks.mod gitleaks git --no-banner .'
+        timeout: 10m
+
+  secrets-staged:
+    desc: gitleaks over the staged files
+    cmds:
+      - cmd: '{{.TOOL}}/gitleaks.mod gitleaks git --staged --no-banner .'
+        timeout: 10m
+
+  vuln:
+    desc: govulncheck over the module
+    cmds:
+      - cmd: '{{.TOOL}}/govulncheck.mod govulncheck ./...'
+        timeout: 10m
+
+  verify:
+    desc: go mod verify, and go mod tidy would change nothing
+    cmds:
+      - cmd: go mod verify
+        timeout: 2m
+      - cmd: go mod tidy -diff
+        timeout: 2m
+
+  # licenses reads the build of each system by GOOS, as vet and build do, so a dependency that one
+  # system alone imports is read on any host, and CI's checks job, which runs on Linux and Windows,
+  # reads darwin's build too. go-licenses is built once for the host, with no GOOS set (go tool with
+  # GOOS set would build it for that system), and then GOOS names the build it reads.
+  licenses:
+    desc: every dependency's licence, in the build of linux, darwin and windows, is one we may ship
+    vars:
+      LICENSES:
+        sh: go tool -modfile=tools/go-licenses.mod -n go-licenses
+    cmds:
+      - for: [linux, darwin, windows]
+        cmd: GOOS={{.ITEM}} '{{.LICENSES}}' check ./... --allowed_licenses=BSD-2-Clause,BSD-3-Clause,MIT,Apache-2.0,ISC
+        timeout: 10m
+
+  # notice-check is in the release tier beside licenses: go-licenses checks each
+  # licence and reads no prose, so nothing else compares NOTICE with go.mod, which is how three tags
+  # shipped a module go.mod had dropped. CI runs it on every pull request too, so a change to go.mod is
+  # refused at its own pull request until NOTICE follows, not at the tag: v0.23.0's checks found NOTICE
+  # three modules behind, after three pull requests that changed go.mod had passed. tools/gate runs go list for
+  # each system and hands its lines to measure, which starts no program; a go list that fails fails
+  # the task, and one that prints nothing makes measure refuse.
+  notice-check:
+    desc: fail when NOTICE does not name each module of the non-test build on linux, darwin and windows at the version go.mod resolves, or names a module go.mod does not list
+    cmds:
+      - cmd: '{{.GATE}} notice-check'
+        timeout: 2m
+
+  workflows:
+    desc: actionlint over the workflows, with no shellcheck or pyflakes, so it reads the same on every machine
+    cmds:
+      - cmd: '{{.TOOL}}/actionlint.mod actionlint -shellcheck= -pyflakes='
+        timeout: 10m
+
+  # api holds the exported surface with apidiff, in CI on every pull request as well
+  # as the release tier. Its first command is go-testkit's API gate, cmd/apigate as tools/apigate.mod
+  # pins it, so that go.mod requires no module; its doc says what it holds, and go-sql keeps only
+  # its api/ files. Its second is tools/gate's contract step, which holds api/contract.txt to the last
+  # tag's. Only git's own answers that no tag is there let either pass with nothing to compare, and a
+  # shallow clone is red. Its timeout is 10m: on a cold release runner apidiff builds six export data
+  # files beside the race tests.
+  api:
+    desc: fail unless apidiff finds darwin, linux and windows alike but for api/systems.txt, the breaks since the last tag are api/breaks/<tag>.txt, go doc finds each name api/marks.txt marks, and no line of api/contract.txt is gone unlisted
+    cmds:
+      - cmd: CGO_ENABLED=0 {{.TOOL}}/apigate.mod apigate
+        timeout: 10m
+      - cmd: '{{.GATE}} contract'
+        timeout: 5m
+
+  # size runs in CI on every pull request as well as the release tier, so a pull
+  # request past the ceiling fails at its own head, not at the tag.
+  size:
+    desc: print the module's non-test Go lines outside internal/ and tools/, and fail above the ceiling
+    cmds:
+      - cmd: CGO_ENABLED=0 go run ./internal/cmd/measure size
+        timeout: 2m
+
+  changelog:
+    desc: changie reads its config and the changes folder, and parses every file in .changes/unreleased, so a broken entry fails the gate; an empty unreleased folder passes
+    cmds:
+      - cmd: '{{.TOOL}}/changie.mod changie latest'
+        timeout: 10m
+      # latest reads only the released versions, so an unreleased entry that does not parse passed it. A dry-run
+      # batch parses each one and writes nothing: no file is written and no fragment is deleted. It is run only
+      # when a fragment is there: changie fails on a folder with none, absent or empty, as a cut leaves it.
+      - cmd: 'if ls .changes/unreleased/*.yaml > /dev/null 2>&1; then {{.TOOL}}/changie.mod changie batch patch --dry-run > /dev/null; fi'
+        timeout: 10m
+
+  # Each tier's budget step is tools/gate's budget, its tier and step set here in literal words, as
+  # tools/gate/budget.go says why: no start, load or tier rides a Task var, which the caller's
+  # environment would set over the tier's own. pre-commit and release start and end with it, and keep
+  # the start per run, by $$, go-task's own pid, so two runs of one tier each time themselves.
+  pre-commit:
+    desc: the tier a commit runs
+    cmds:
+      - cmd: '{{.BUDGET}} pre-commit start $$'
+        silent: true
+        timeout: 1m
+      - task: pre-commit-members
+      - cmd: '{{.BUDGET}} pre-commit end $$'
+        silent: true
+        timeout: 2m
+
+  pre-commit-members:
+    internal: true
+    deps: [fmt, vet, lint, workflows, secrets-staged, taskfile]
+
+  # The push tier guards what leaves and tests nothing: hatch leak, which runs the hooks diff,
+  # public-text, the private names (the list GRAGAS_NAMES_FILE names) and the secrets scan, then hatch
+  # fmt. It builds, vets, tests and lints nothing: those are CI's. hooks/pre-push-tier runs the same two
+  # steps with the hatch armed from origin/main, not through this task, which is for a run by hand.
+  # budgets.yaml's pre-push-budget is what a push is meant to take; nothing judges it.
+  pre-push:
+    desc: what a push checks, what would leave and gofmt, not whether it works; CI runs the tests and checks
+    cmds:
+      - cmd: '{{.TOOL}}/hatch.mod hatch leak --names-list-env GRAGAS_NAMES_FILE'
+        timeout: 2m
+      - cmd: '{{.TOOL}}/hatch.mod hatch fmt'
+        timeout: 1m
+
+  # ci is what CI's checks job runs on Linux, macOS and Windows for every pull request, in place of the
+  # push tier's old members: the release tier's members but test, which is CI's test job, vuln, its
+  # govulncheck job, and secrets-staged, which reads staged files and has none there.
+  ci:
+    desc: the release tier's checks that CI's checks job runs, beside its test and govulncheck jobs
+    deps: [fmt, vet, lint, gate-vet, gate-lint, layers, workflows, taskfile, build, api, secrets, verify, licenses, notice-check, size, changelog]
+
+  # The release tier is CI's checks, test and vuln, with secrets-staged.
+  release:
+    desc: the tier a release runs
+    cmds:
+      - cmd: '{{.BUDGET}} release start $$'
+        silent: true
+        timeout: 1m
+      - task: release-members
+      - cmd: '{{.BUDGET}} release end $$'
+        silent: true
+        timeout: 2m
+
+  release-members:
+    internal: true
+    deps: [fmt, vet, lint, gate-vet, gate-lint, layers, workflows, secrets-staged, taskfile, build, api, test, secrets, vuln, verify, licenses, notice-check, size, changelog]
