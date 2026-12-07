@@ -25,7 +25,39 @@ permissions:
   contents: read
 
 jobs:
+  # A pull request that changes only the changelog (CHANGELOG.md, .changes/) runs no other job, and verdict passes it:
+  # text can't break a build, and the release tier proves the tagged tree on every system. Anything else runs every job.
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ github.event_name == 'pull_request' }}
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: diff
+        timeout-minutes: 2
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          code=true
+          if [ "$EVENT" = pull_request ]; then
+            # The pull request's merge commit against its first parent, main: exactly what the pull request changes.
+            files=$(git diff --name-only HEAD^1 HEAD) || files=
+            if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '^(CHANGELOG\.md|\.changes/.+)$'; then
+              code=false
+            fi
+          fi
+          echo "changed files: ${files:-(not a pull request)}; code=$code"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: scope
+    if: ${{ needs.scope.outputs.code == 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -91,6 +123,8 @@ jobs:
   # ddl/duckdbtest, a module of its own because its driver needs cgo, on Linux and macOS; and on Linux
   # the runner's own PostgreSQL, which is given the golden twice and stops at the first error.
   databases:
+    needs: scope
+    if: ${{ needs.scope.outputs.code == 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -140,6 +174,8 @@ jobs:
   # runners. Neither of the two modules it reads has a cgo file, and darwin's standard library reads the same files with
   # cgo on or off, so the job reads what a run on a Mac or on Windows read.
   govulncheck:
+    needs: scope
+    if: ${{ needs.scope.outputs.code == 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -202,6 +238,8 @@ jobs:
   # on macOS, whose hosted runners are few. No other system is
   # cross-built here.
   checks:
+    needs: scope
+    if: ${{ needs.scope.outputs.code == 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -266,3 +304,27 @@ jobs:
           done
       - name: fmt, vet, lint, gate-vet, gate-lint, layers, workflows, taskfile, build, api, secrets, verify, licenses, notice-check, size, changelog
         run: go tool -modfile=tools/task.mod task ci
+
+  # The one check of this workflow that main's rules require, beside public-text. Red unless every job is green, or
+  # unless the pull request changes only the changelog and scope skipped the rest.
+  verdict:
+    if: ${{ always() }}
+    needs: [scope, test, databases, govulncheck, checks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: every job of the run is green
+        timeout-minutes: 5
+        shell: bash
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+          SCOPE: ${{ needs.scope.result }}
+          CODE: ${{ needs.scope.outputs.code }}
+        run: |
+          if [ "$CODE" = false ] && [ "$SCOPE" = success ]; then
+            echo "only the changelog changed: no other job ran"; exit 0
+          fi
+          echo "results: $RESULTS"
+          for r in $RESULTS; do
+            [ "$r" = success ] || exit 1
+          done
