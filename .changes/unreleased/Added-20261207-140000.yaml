@@ -1,3 +1,3 @@
 kind: Added
-body: 'Package `ddl`: tables declared as Go data, rendered by `Render` as the statements that make them in `SQLite`, `Postgres` and `DuckDB`, with `Goldens` and `CheckGoldens` for review and `References` for a database that holds no foreign key.'
+body: 'Package `ddl`: tables declared as Go data, rendered by `Render` as the statements that make them in `SQLite`, `Postgres` and `DuckDB`, with `Goldens` and `CheckGoldens` for review, `References` for a database that holds no foreign key and `RenderJSON` for reading a key of a JSON column. Its output differs from that of skein''s `schema/ddl` at ed850749, which it was first written as.'
 time: 2026-12-07T14:00:00Z

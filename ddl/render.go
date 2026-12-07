@@ -65,6 +65,14 @@ func written(t Table, tables []Table) []ForeignKey {
 	return out
 }
 
+// checkFor is the CHECK d is given for c.
+func checkFor(d Dialect, c Column) string {
+	if check, ok := c.CheckIn[d]; ok {
+		return check
+	}
+	return c.Check
+}
+
 // names are columns as d writes them in a list.
 func names(d Dialect, columns []string) string {
 	out := make([]string, len(columns))

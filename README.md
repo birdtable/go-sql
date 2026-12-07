@@ -76,7 +76,7 @@ make each write safe to repeat.
 - [`write`](https://pkg.go.dev/github.com/birdtable/go-sql/write): `New`, `Writer.Do`,
   `Writer.Close`, `Options`, `DefaultMaxBatch` and `ErrClosed`.
 - [`ddl`](https://pkg.go.dev/github.com/birdtable/go-sql/ddl): `Table` and its parts, `Render` for
-  `SQLite`, `Postgres` and `DuckDB`, `Goldens`, `CheckGoldens` and `References`.
+  `SQLite`, `Postgres` and `DuckDB`, `Goldens`, `CheckGoldens`, `References` and `RenderJSON`.
 
 ```go
 statements, err := ddl.Render(ddl.SQLite, []ddl.Table{{

@@ -80,3 +80,23 @@ func TestAKeyToATableNotGivenIsLeftOut(t *testing.T) {
 		t.Errorf("%d references, want the one to loans", len(got))
 	}
 }
+
+// What it costs when this fails: an expression written for one database is
+// given to another, which refuses the table.
+func TestCheckInReplacesTheCheckForItsDialectAlone(t *testing.T) {
+	t.Parallel()
+	tables := []ddl.Table{{Name: "a", Columns: []ddl.Column{{
+		Name: "n", Type: ddl.Integer, Check: "n > 0",
+		CheckIn: map[ddl.Dialect]string{ddl.DuckDB: "n > 1", ddl.Postgres: ""},
+	}}}}
+	for d, want := range map[ddl.Dialect]string{ddl.SQLite: "CHECK (n > 0)", ddl.DuckDB: "CHECK (n > 1)", ddl.Postgres: ""} {
+		statements, err := ddl.Render(d, tables)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := strings.Join(statements, "\n")
+		if (want == "" && strings.Contains(got, "CHECK")) || !strings.Contains(got, want) {
+			t.Errorf("%T: want %q:\n%s", d, want, got)
+		}
+	}
+}

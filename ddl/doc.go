@@ -22,13 +22,14 @@
 //
 // # CHECK
 //
-// A column's Check is written once, as SQLite reads it: a time and a length
-// of time are milliseconds. A bare word that is exactly the name of a column
-// of the table is that column, so write keywords and types in capitals. Each
-// column a database reserves is quoted. For DuckDB a time or a length of
-// time is read through epoch_ms, and a blob's length is its octet_length.
-// For PostgreSQL a GLOB is the anchored regular expression it means. The
-// rest is as written, so a function must be one all three have.
+// A column's Check is the expression every database is given, and CheckIn
+// gives one dialect another where they do not share it: a time is integer
+// milliseconds in SQLite and PostgreSQL and a TIMESTAMPTZ in DuckDB. A bare
+// word that is exactly the name of a column of the table is that column, so
+// write keywords and types in capitals, and each column a database reserves
+// is quoted. Two spellings are translated: a blob's length is its
+// octet_length for DuckDB, and a GLOB is the anchored regular expression it
+// means for PostgreSQL. The rest is as written.
 //
 // # Foreign keys
 //

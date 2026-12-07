@@ -40,7 +40,7 @@ func (d sqlite) create(t Table, keys []ForeignKey) ([]string, error) {
 		if c.Default != nil {
 			line += " DEFAULT " + *c.Default
 		}
-		check := rewrite(t, c.Check, "", func(c Column) string { return d.name(c.Name) })
+		check := rewrite(t, checkFor(d, c), "", func(c Column) string { return d.name(c.Name) })
 		if c.Type == Bool {
 			check = d.name(c.Name) + " IN (0, 1)"
 		}

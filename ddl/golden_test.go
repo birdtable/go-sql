@@ -1,7 +1,9 @@
 package ddl_test
 
 import (
+	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +18,17 @@ func TestRenderWritesTheGoldens(t *testing.T) {
 	t.Parallel()
 	if err := ddl.CheckGoldens(os.DirFS("testdata"), library()); err != nil {
 		t.Error(err)
+		// The whole of each file as rendered now, to read against its golden.
+		files, err := ddl.Goldens(library())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range slices.Sorted(maps.Keys(files)) {
+			golden, err := os.ReadFile(filepath.Join("testdata", name))
+			if err != nil || string(golden) != files[name] {
+				t.Logf("%s as rendered:\n%s", name, files[name])
+			}
+		}
 	}
 }
 

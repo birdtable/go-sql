@@ -116,6 +116,14 @@ jobs:
         run: |
           go -C ddl/duckdbtest vet ./...
           go -C ddl/duckdbtest test -count=1 -v ./...
+      # The repo's lint rules over the test module, but depguard: its rows are of the library's own
+      # packages, and would refuse this module its import of ddl.
+      - name: lint ddl/duckdbtest
+        if: runner.os == 'Linux'
+        run: |
+          bin=$(go tool -modfile=tools/golangci-lint.mod -n golangci-lint)
+          cd ddl/duckdbtest
+          "$bin" run --config ../../.golangci.yml --disable depguard ./...
       - name: govulncheck ddl/duckdbtest
         if: runner.os == 'Linux'
         run: |

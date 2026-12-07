@@ -37,6 +37,9 @@ type Column struct {
 	// Check is a CHECK constraint's expression, "" for none. A Bool has
 	// none of its own: its type says what it holds.
 	Check string
+	// CheckIn is the CHECK one dialect is given in place of Check, for an
+	// expression the databases do not share; "" gives that dialect none.
+	CheckIn map[Dialect]string
 	// Identity says the database numbers the column: the table's whole
 	// primary key, an Integer, with no Default.
 	Identity bool
@@ -141,7 +144,7 @@ func validateColumns(t Table) error {
 		if !slices.Contains(types, c.Type) {
 			fail("column %s has type %q", c.Name, c.Type)
 		}
-		if c.Type == Bool && c.Check != "" {
+		if c.Type == Bool && (c.Check != "" || len(c.CheckIn) > 0) {
 			fail("column %s is a bool with a CHECK, which its type holds", c.Name)
 		}
 		if c.Type == Bool && c.Default != nil && *c.Default != "0" && *c.Default != "1" {

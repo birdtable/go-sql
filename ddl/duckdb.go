@@ -63,13 +63,8 @@ func (d duckdb) create(t Table, _ []ForeignKey) ([]string, error) {
 		if !c.Nullable {
 			line += " NOT NULL"
 		}
-		if c.Check != "" {
-			line += " CHECK (" + rewrite(t, c.Check, "octet_length", func(c Column) string {
-				if c.Type == Time || c.Type == Duration {
-					return "epoch_ms(" + d.name(c.Name) + ")"
-				}
-				return d.name(c.Name)
-			}) + ")"
+		if check := checkFor(d, c); check != "" {
+			line += " CHECK (" + rewrite(t, check, "octet_length", func(c Column) string { return d.name(c.Name) }) + ")"
 		}
 		lines = append(lines, line)
 	}
