@@ -1,15 +1,17 @@
-# Runs go vet, go test, govulncheck and the release tier's other checks on GitHub's hosted runners,
-# for Linux, macOS and Windows on every pull request, every tag and by hand. A push
-# from a machine runs only hooks/pre-push, which checks what would leave (hatch leak) and gofmt (hatch fmt), and tests
-# nothing, so these jobs are where a change is tested. The test and databases jobs need a Mac, so they
-# are the run's two macOS jobs: the organization's repositories share five macOS jobs at once, and a
-# job that waits for one can wait out its timeout. govulncheck and task ci read the code built for a
-# system by GOOS, so they run on Linux for darwin and windows too, and task ci on Windows as well.
-# It holds no secret, and its token reads the repository's contents alone. Every module is fetched
-# through the public Go module proxy, as a program that imports go-sql fetches them. Each Go job
-# sets up through birdtable/.github's setup-go-lib, which reads the module and build cache on every
-# run, and ends with setup-go-lib/save, which writes it only from main's own commit on the daily
-# schedule or a dispatch: no pull request's run writes what main's runs read.
+# The pull request's run, the merge gate. The suite on Linux, macOS and Windows, under the race
+# detector wherever cgo is on, with gofmt, vet, golangci-lint, the workflow lint and the module
+# checks, is birdtable/ci's go-lib.yml, whole on every run (select: off); its docs are
+# docs/go-lib.md there. go-sql's own checks are the jobs beside it: the databases job (DuckDB and
+# PostgreSQL), govulncheck for each system, and task ci, the release tier's other checks, on Linux
+# and Windows. A push from a machine runs only hooks/pre-push, which checks what would leave
+# (hatch leak) and gofmt (hatch fmt), and tests nothing, so these jobs are where a change is tested.
+# The organization's repositories share five macOS jobs at once, and a job that waits for one can
+# wait out its timeout, so macOS runs the suite and the databases job alone. It holds no secret,
+# and its token reads the repository's contents alone. Every module is fetched through the public
+# Go module proxy, as a program that imports go-sql fetches them. go-sql's own jobs set up through
+# birdtable/.github's setup-go-lib, which reads the module and build cache on every run, and end
+# with setup-go-lib/save, which writes it only from main's own commit on the daily schedule or a
+# dispatch: no pull request's run writes what main's runs read.
 name: test
 
 on:
@@ -71,71 +73,26 @@ jobs:
           echo "changed files: ${files:-(not a pull request)}; code=$code"
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
-  test:
+  # The shared Go library workflow: the suite on Linux, Windows and macOS, the static checks, the
+  # workflow lint and the module checks.
+  ci:
     needs: scope
     if: ${{ needs.scope.outputs.code == 'true' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # Every system on every run, pull requests included: the push from a machine tests nothing,
-        # so a pull request is tested on Linux, macOS and Windows at its own head.
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    # No GOFLAGS or GOPROXY: go's defaults, -mod=readonly and the public proxy, so a go.mod or go.sum
-    # that needs tidying is refused here rather than quietly changed on the runner.
-    defaults:
-      run:
-        shell: bash
-    steps:
-      # The whole history and its tags, not one commit, as the checks job reads it.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0 # main, 9 Dec
-      - name: go vet
-        run: go vet ./...
-      # go test runs as the release tier runs it, with the race detector, in shuffled order and never
-      # from the test cache, and writes its events as JSON for the step after it to count.
-      - name: go test
-        id: test
-        run: |
-          race=-race
-          if [ "$(go env CGO_ENABLED)" != 1 ]; then
-            race=
-          fi
-          echo "GO_TEST_RACE=${race:-off}" >> "$GITHUB_ENV"
-          go test -json $race -shuffle=on -count=1 ./... > "$RUNNER_TEMP/go-test.json"
-      # Counts the passed, failed and skipped tests into the log and the job summary, prints each
-      # failed or skipped test's own output, and is red on any failure and on any skip: a test that
-      # skips on a runner proves nothing there. No test is left out by -skip: no test of this module
-      # runs the repo's own tooling, which lives in tools/gate, a module of its own.
-      - name: test counts
-        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
-        env:
-          TEST_OUTCOME: ${{ steps.test.outcome }}
-        run: |
-          events="$RUNNER_TEMP/go-test.json"
-          count() { jq -R -n --arg a "$1" '[inputs | fromjson? | select(.Test != null and .Action == $a)] | length' "$events" | tr -d '\r'; }
-          passed=$(count pass)
-          failed=$(count fail)
-          skipped=$(count skip)
-          jq -R -n -r '[inputs | fromjson? | select(.Test != null)] as $e
-            | ($e | map(select(.Action == "fail" or .Action == "skip") | .Package + " " + .Test)) as $bad
-            | $e[] | select(.Action == "output") | select((.Package + " " + .Test) as $k | any($bad[]; . == $k)) | .Output' "$events" | tr -d '\r'
-          jq -R -n -r '[inputs | fromjson? | select(.Test == null and .Action == "fail")] | .[] | "FAIL " + .Package' "$events" | tr -d '\r'
-          line="tests: $passed passed, $failed failed, $skipped skipped (race $GO_TEST_RACE)"
-          echo "$line"
-          echo "$line" >> "$GITHUB_STEP_SUMMARY"
-          if [ "$TEST_OUTCOME" != success ] || [ "$failed" -ne 0 ] || [ "$skipped" -ne 0 ] || [ "$passed" -eq 0 ]; then
-            exit 1
-          fi
-      # Writes setup-go-lib's cache from main's scheduled or dispatched run alone, and from any
-      # other run writes nothing and says so.
-      - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0 # main, 9 Dec
+    uses: birdtable/ci/.github/workflows/go-lib.yml@main
+    with:
+      # Whole tree every run, as the test job it replaces ran it.
+      select: 'off'
+      # The race detector on every system, as the test job ran it wherever cgo is on.
+      race: all
+      # The API gate is task ci's, below: the shared api job does not read the breaks api/breaks
+      # records.
+      api: false
+      # go-sql pins no rulebook: .gragas/ holds nothing.
+      gragas: 'off'
+      # A draft is tested as any pull request.
+      draft: full
 
-  # databases runs ddl's statements in the two databases the test job has none of: DuckDB, through
+  # databases runs ddl's statements in the two databases the ci job has none of: DuckDB, through
   # ddl/duckdbtest, and migrate in it through migrate/duckdbtest, modules of their own because the
   # driver needs cgo, on Linux and macOS; and on Linux
   # the runner's own PostgreSQL, which is given the golden twice and stops at the first error.
@@ -180,17 +137,20 @@ jobs:
       - name: PostgreSQL
         if: runner.os == 'Linux'
         run: |
+          # The runner's account reads each file and hands it to psql on stdin, so the postgres account
+          # needs no read of the checkout.
+          as_postgres() { sudo -u postgres psql -v ON_ERROR_STOP=1; }
           sudo systemctl start postgresql.service
-          for run in 1 2; do
-            sudo -u postgres psql -v ON_ERROR_STOP=1 < ddl/testdata/postgres.sql
+          for _ in 1 2; do
+            as_postgres < ddl/testdata/postgres.sql
           done
-          sudo -u postgres psql -v ON_ERROR_STOP=1 < ddl/testdata/postgres_views.sql
+          as_postgres < ddl/testdata/postgres_views.sql
       - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0 # main, 9 Dec
 
-  # govulncheck over the library's module and tools/gate, for each system the test job runs on. A standard library
+  # govulncheck over the library's module and tools/gate, for each system the ci job runs on. A standard library
   # advisory can reach one system alone (GO-2026-6604 reached Windows alone), and govulncheck reads
   # the files GOOS and GOARCH select, as go build does, so each system has a job of its own, on Linux:
-  # linux/amd64, darwin/arm64 and windows/amd64, the systems and architectures of the test job's
+  # linux/amd64, darwin/arm64 and windows/amd64, the systems and architectures of the ci job's
   # runners. Neither of the two modules it reads has a cgo file, and darwin's standard library reads the same files with
   # cgo on or off, so the job reads what a run on a Mac or on Windows read.
   govulncheck:
@@ -214,7 +174,7 @@ jobs:
         shell: bash
     # The standard library govulncheck checks is the toolchain's that runs it. With GOTOOLCHAIN
     # local in its environment, setup-go installs the version of go.mod's go line, never of a
-    # toolchain line go.mod may hold (the test job's setup-go takes that one), and local holds
+    # toolchain line go.mod may hold (a setup-go without it would take that one), and local holds
     # every go command here to it, not to one that tools/govulncheck.mod's own toolchain line
     # would switch to. So this job checks the go line's standard library, a caller's floor: a
     # fix in a later toolchain clears it only once the go line moves to that version, and a
@@ -322,26 +282,16 @@ jobs:
         run: go tool -modfile=tools/task.mod task ci
       - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0 # main, 9 Dec
 
-  # The one check of this workflow that main's rules require, beside public-text. Red unless every job is green, or
-  # unless the pull request changes only the changelog or images and scope skipped the rest.
+  # The one check of this workflow that main's rules require, beside public-text. Red unless every
+  # job is green, or unless the pull request changes only the changelog or images and scope skipped
+  # the rest. A job added to this file goes in its needs.
   verdict:
     if: ${{ always() }}
-    needs: [scope, test, databases, govulncheck, checks]
+    needs: [scope, ci, databases, govulncheck, checks]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: every job of the run is green
-        timeout-minutes: 5
-        shell: bash
-        env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-          SCOPE: ${{ needs.scope.result }}
-          CODE: ${{ needs.scope.outputs.code }}
-        run: |
-          if [ "$CODE" = false ] && [ "$SCOPE" = success ]; then
-            echo "only the changelog or images changed: no other job ran"; exit 0
-          fi
-          echo "results: $RESULTS"
-          for r in $RESULTS; do
-            [ "$r" = success ] || exit 1
-          done
+      - uses: birdtable/ci/actions/verdict@abee660db6d86480e63d2519a4b0cd3f7f4935eb # main
+        with:
+          needs: ${{ toJSON(needs) }}
+          may-skip: ${{ needs.scope.outputs.code == 'false' && '["ci","databases","govulncheck","checks"]' || '[]' }}

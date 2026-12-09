@@ -10,4 +10,4 @@ concurrency:
   cancel-in-progress: true
 jobs:
   public-text:
-    uses: birdtable/.github/.github/workflows/public-text.yml@10f63ab391174f9c2422200d64c53e75faa1af1e
+    uses: birdtable/ci/.github/workflows/public-text.yml@main
