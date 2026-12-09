@@ -84,9 +84,9 @@ jobs:
     with:
       # A Go file, or a file in a package or under testdata/, runs the whole module it is in, as the
       # test job ran the whole tree (package, the default, would run only the importers, a narrowing
-      # this change does not make). A change to tools/gate, the DuckDB
-      # test modules, go.mod or .github/ runs everything. The changelog, documents and docs/mark/'s
-      # images run the docs job and no test.
+      # this change does not make). A change to tools/gate, the DuckDB test modules, go.mod or
+      # .github/ runs everything. The changelog, documents and docs/mark/'s images run the docs job
+      # and no test.
       select: module
       # The race detector on every system, as the test job ran it wherever cgo is on: legs runs the
       # unit job and each os leg under -race, with no race job beside them, so each system has one
