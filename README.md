@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/mark/go-sql-banner-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/mark/go-sql-banner-light.svg">
-    <img src="docs/mark/go-sql-banner-light.svg" width="264" alt="go-sql: a database drum with a coral lid, then a coral bird in flight and the name">
+    <img src="docs/mark/go-sql-banner-light.svg" width="264" alt="go-sql: a database drum with a teal lid, then a bird in flight, teal to indigo, and the name">
   </picture>
 </p>
 
