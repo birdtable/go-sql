@@ -5,6 +5,7 @@ ddl	TestAKeyToATableNotGivenIsLeftOut	all	A foreign key is written only where th
 ddl	TestCheckGoldensNamesWhatIsStaleOrMissing	all	CheckGoldens names each golden file that is stale or missing, and no other.
 ddl	TestCheckInReplacesTheCheckForItsDialectAlone	all	A column's CheckIn gives its dialect that CHECK in place of Check, none where it is empty, and no other dialect.
 ddl	TestReferencesCountTheRowsWithNoParent	all	Each query of References counts the rows whose key names no row, and a key with a NULL column names none.
+ddl	TestReferencesRefusesWhatRenderRefuses	all	References refuses the tables Render refuses, with no query: a key with more columns than it names in the other table, and a name that is no name.
 ddl	TestRenderIsTheSameForTablesInAnyOrder	all	Render gives the same statements whatever order the tables come in.
 ddl	TestRenderJSONWritesEachHelperForItsDialect	all	RenderJSON writes each helper as SQLite, PostgreSQL or DuckDB reads it, and refuses any other brace outside a literal or a comment.
 ddl	TestRenderRefusesWhatCannotBeMade	all	Render refuses a definition that a database could not make whole as written.

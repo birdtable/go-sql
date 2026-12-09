@@ -22,8 +22,12 @@ func Goldens(tables []Table) (map[string]string, error) {
 		}
 		out[name] = strings.Join(statements, "\n") + "\n"
 	}
+	references, err := References(tables)
+	if err != nil {
+		return nil, fmt.Errorf("references.sql: %w", err)
+	}
 	var b strings.Builder
-	for _, r := range References(tables) {
+	for _, r := range references {
 		b.WriteString("-- " + r.Name + "\n" + r.Query + "\n")
 	}
 	out["references.sql"] = b.String()

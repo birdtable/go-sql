@@ -76,8 +76,31 @@ func TestAKeyToATableNotGivenIsLeftOut(t *testing.T) {
 			t.Errorf("%s: want the key to loans alone:\n%s", name, all)
 		}
 	}
-	if got := ddl.References(loans); len(got) != 1 {
-		t.Errorf("%d references, want the one to loans", len(got))
+	if got, err := ddl.References(loans); err != nil || len(got) != 1 {
+		t.Errorf("%d references and %v, want the one to loans", len(got), err)
+	}
+}
+
+// What it costs when this fails: a key with more columns than it names in
+// the other table panics, or a name that is no name is written into a query.
+func TestReferencesRefusesWhatRenderRefuses(t *testing.T) {
+	t.Parallel()
+	table := func(name string, k ddl.ForeignKey) []ddl.Table {
+		return []ddl.Table{{
+			Name:        name,
+			Columns:     []ddl.Column{{Name: "id", Type: ddl.Integer}, {Name: "b", Type: ddl.Integer}},
+			PrimaryKey:  []string{"id", "b"},
+			ForeignKeys: []ddl.ForeignKey{k},
+		}}
+	}
+	for want, tables := range map[string][]ddl.Table{
+		"pairs 2 columns with 1": table("a", ddl.ForeignKey{Columns: []string{"id", "b"}, Ref: "a", RefColumns: []string{"id"}}),
+		`"a\" x" is not a name`:  table(`a" x`, ddl.ForeignKey{Columns: []string{"id", "b"}, Ref: `a" x`, RefColumns: []string{"id", "b"}}),
+	} {
+		got, err := ddl.References(tables)
+		if err == nil || !strings.Contains(err.Error(), want) || got != nil {
+			t.Errorf("want no query and an error saying %q, got %d queries and %v", want, len(got), err)
+		}
 	}
 }
 

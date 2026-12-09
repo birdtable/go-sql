@@ -14,8 +14,12 @@ type Reference struct {
 // References is every foreign key of tables whose two tables are both
 // given, as a query each, by table name: what a database that holds no key
 // runs to check its rows, each count 0 when every parent is there. A query
-// reads the same in SQLite, PostgreSQL and DuckDB.
-func References(tables []Table) []Reference {
+// reads the same in SQLite, PostgreSQL and DuckDB. It refuses the tables
+// [Render] refuses, with the same error, and gives no query then.
+func References(tables []Table) ([]Reference, error) {
+	if err := validate(tables); err != nil {
+		return nil, err
+	}
 	var out []Reference
 	for _, t := range sorted(tables) {
 		for _, k := range written(t, tables) {
@@ -31,5 +35,5 @@ func References(tables []Table) []Reference {
 			})
 		}
 	}
-	return out
+	return out, nil
 }
