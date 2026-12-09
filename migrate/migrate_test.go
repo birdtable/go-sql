@@ -136,8 +136,13 @@ func TestRunRefusesANewerDatabase(t *testing.T) {
 	db, w := open(t)
 	run(t, w, steps())
 	before := state(t, db)
-	if err := migrate.Run(t.Context(), w, ddl.SQLite, steps()[:2]); !errors.Is(err, migrate.ErrNewer) {
+	err := migrate.Run(t.Context(), w, ddl.SQLite, steps()[:2])
+	if !errors.Is(err, migrate.ErrNewer) {
 		t.Errorf("a database at 3 given 2 steps: %v, want ErrNewer", err)
+	}
+	// The error says what the program is told, once: ErrNewer's words, then the versions.
+	if want := migrate.ErrNewer.Error() + ": it is at version 3 and the last step is 2"; err == nil || err.Error() != want {
+		t.Errorf("the error reads %v, want %q", err, want)
 	}
 	if after := state(t, db); !slices.Equal(before, after) {
 		t.Errorf("the database changed:\n%q\n%q", before, after)

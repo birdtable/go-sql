@@ -25,7 +25,7 @@
 // migrate works out no change from two sets of tables: a step says its own.
 //
 // DuckDB holds fewer forms of ALTER TABLE than SQLite or PostgreSQL. A step for
-// it may add a column, with a default or without, NOT NULL or unique, and may
-// add a primary key to a column that is there. It may not add a column that has
-// a CHECK or is the primary key.
+// it may add a column, with a default or without, NOT NULL with a default, or
+// unique, and may add a primary key to a column that is there. It may not add a
+// column that has a CHECK or is the primary key.
 package migrate

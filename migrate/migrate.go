@@ -51,16 +51,14 @@ func Run(ctx context.Context, w *write.Writer, d ddl.Dialect, steps []Step) erro
 		if err := exec(ctx, tx, create); err != nil {
 			return err
 		}
-		if at, err = version(ctx, tx); err != nil {
-			return err
-		}
-		if at > len(steps) {
-			return fmt.Errorf("%w: it is at version %d and the last step is %d", ErrNewer, at, len(steps))
-		}
-		return nil
+		at, err = version(ctx, tx)
+		return err
 	})
 	if err != nil {
 		return fmt.Errorf("migrate: reading the version: %w", err)
+	}
+	if at > len(steps) {
+		return fmt.Errorf("%w: it is at version %d and the last step is %d", ErrNewer, at, len(steps))
 	}
 	for _, s := range steps[at:] {
 		if err := w.Do(ctx, s.apply); err != nil {
@@ -71,7 +69,10 @@ func Run(ctx context.Context, w *write.Writer, d ddl.Dialect, steps []Step) erro
 }
 
 // apply makes s in tx, unless the database has had it since Run read its
-// version: another program may have made it.
+// version, as when the writer runs a write again after its batch failed.
+// Two programs that migrate one database at once are not tested: in SQLite
+// the second may fail on a busy database rather than skip the step. The
+// version is the table's primary key, so no step is recorded twice.
 func (s Step) apply(ctx context.Context, tx *sql.Tx) error {
 	at, err := version(ctx, tx)
 	if err != nil || at >= s.Version {

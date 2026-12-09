@@ -516,3 +516,8 @@ linters:
       - path: ^ddl/duckdbtest/go\.mod$
         linters: [gomoddirectives]
         text: "local replacement are not allowed: github\\.com/birdtable/go-sql$"
+      # go.layout.3: migrate/duckdbtest is a test module of its own for the same reason, and its
+      # replace to ../.. gives it this tree's migrate, write and ddl to test. Nothing imports it.
+      - path: ^migrate/duckdbtest/go\.mod$
+        linters: [gomoddirectives]
+        text: "local replacement are not allowed: github\\.com/birdtable/go-sql$"
