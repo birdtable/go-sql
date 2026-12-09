@@ -1,3 +1,0 @@
-kind: Changed
-body: '`ddl`: `References` returns `([]Reference, error)` and refuses the tables `Render` refuses, with the same error. It panicked on a foreign key with more `Columns` than `RefColumns`, and wrote any name it was given into its queries. This breaks a caller of v0.1.0: take the error.'
-time: 2026-12-09T08:19:20.702754+01:00
