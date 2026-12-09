@@ -501,7 +501,8 @@ linters:
         linters: [forbidigo]
         text: "cli\\.config\\.3:"
       # G204: tools/gate starts the tier's tools by the names and arguments its steps give, go, git and
-      # the binaries go tool -n names for the pinned tools; no shell reads them.
+      # the binaries go tool -n names for the pinned tools; no shell reads them. Its one shell is a
+      # test's: workflows_test.go runs bash on test.yml's own committed scope step, as the job does.
       - path: (^|/)tools/gate/[^/]+\.go$
         linters: [gosec]
         text: "G204:"

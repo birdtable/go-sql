@@ -55,7 +55,9 @@ jobs:
             # --no-renames lists a renamed file by both names, so a code file renamed into .changes/ still
             # counts as code (tools/gate's TestTheScopeJobSeesBothNamesOfARename holds it).
             files=$(git diff --no-renames --name-only HEAD^1 HEAD) || files=
-            if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '^(CHANGELOG\.md|\.changes/.+)$'; then
+            # A here-string, not a pipe: grep -q stops at the first code path, and under pipefail a printf
+            # left writing would fail the pipe, read as changelog only (TestTheScopeStepFindsCodeInALongFileList).
+            if [ -n "$files" ] && ! grep -qvE '^(CHANGELOG\.md|\.changes/.+)$' <<<"$files"; then
               code=false
             fi
           fi
