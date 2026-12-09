@@ -1,0 +1,3 @@
+kind: Added
+body: 'Package `migrate`: `Run` changes the tables of a database that already exists, one `Step` per version, each in one write of its `write.Writer`. A database newer than the program is refused with `ErrNewer`.'
+time: 2026-12-07T15:00:00Z

@@ -133,20 +133,25 @@ jobs:
           cache: false
       - name: DuckDB
         run: |
-          go -C ddl/duckdbtest vet ./...
-          go -C ddl/duckdbtest test -count=1 -v ./...
-      # The repo's lint rules over the test module, its own layer rows among them.
-      - name: lint ddl/duckdbtest
+          for module in ddl/duckdbtest migrate/duckdbtest; do
+            go -C "$module" vet ./...
+            go -C "$module" test -count=1 -v ./...
+          done
+      # The repo's lint rules over the test modules, their own layer rows among them.
+      - name: lint the DuckDB test modules
         if: runner.os == 'Linux'
         run: |
           bin=$(go tool -modfile=tools/golangci-lint.mod -n golangci-lint)
-          cd ddl/duckdbtest
-          "$bin" run --config ../../.golangci.yml ./...
-      - name: govulncheck ddl/duckdbtest
+          for module in ddl/duckdbtest migrate/duckdbtest; do
+            (cd "$module" && "$bin" run --config ../../.golangci.yml ./...)
+          done
+      - name: govulncheck the DuckDB test modules
         if: runner.os == 'Linux'
         run: |
           bin=$(go tool -modfile=tools/govulncheck.mod -n govulncheck)
-          "$bin" -C ddl/duckdbtest -test ./...
+          for module in ddl/duckdbtest migrate/duckdbtest; do
+            "$bin" -C "$module" -test ./...
+          done
       - name: PostgreSQL
         if: runner.os == 'Linux'
         run: |

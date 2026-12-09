@@ -17,6 +17,12 @@ ddl	TestSQLiteRefusesWhatAColumnForbids	all	SQLite refuses a value of another ty
 ddl	TestSQLiteRunsTheStatementsAgainAndNumbersRows	all	The statements run again on a database that has them, and an identity is numbered by the database.
 ddl	TestSQLiteTakesEveryKeywordAsAName	all	A table, column or index may be named for any SQLite keyword.
 ddl	TestThePostgresViewRowsAreWhatRenderJSONWrites	all	The view rows run in PostgreSQL are the text RenderJSON writes for it.
+migrate	TestAFailedStepLeavesTheVersionAndTablesAsTheyWere	all	A step that fails leaves the version where it was and the tables as they were.
+migrate	TestRunGivesAFreshDatabaseEveryStep	all	A fresh database is given every step.
+migrate	TestRunMakesOnlyTheStepsPastTheDatabasesVersion	all	A database at version k is given the steps after k and no other.
+migrate	TestRunRefusesANewerDatabase	all	A database at a version past the last step is refused with ErrNewer, unchanged.
+migrate	TestRunRefusesStepsOutOfOrderBeforeAnythingRuns	all	Steps whose versions do not run 1, 2, 3 are refused before anything is run.
+migrate	TestRunningTwiceChangesNothing	all	Run given the same steps again changes nothing.
 write	TestATransactionHoldsAtMostMaxBatchWrites	all	A transaction holds at most Options.MaxBatch writes.
 write	TestAWriteThatFailsFailsAlone	all	A failed batch is rolled back and each of its writes is retried alone, so a write that fails fails alone, leaves nothing behind, and the others land.
 write	TestAWriteWhoseCallerGaveUpIsNotMade	all	A write whose context has ended before Do is not made, and Do answers the context's error.

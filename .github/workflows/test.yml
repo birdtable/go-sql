@@ -120,7 +120,8 @@ jobs:
           fi
 
   # databases runs ddl's statements in the two databases the test job has none of: DuckDB, through
-  # ddl/duckdbtest, a module of its own because its driver needs cgo, on Linux and macOS; and on Linux
+  # ddl/duckdbtest, and migrate in it through migrate/duckdbtest, modules of their own because the
+  # driver needs cgo, on Linux and macOS; and on Linux
   # the runner's own PostgreSQL, which is given the golden twice and stops at the first error.
   databases:
     needs: scope
@@ -144,20 +145,25 @@ jobs:
           cache: false
       - name: DuckDB
         run: |
-          go -C ddl/duckdbtest vet ./...
-          go -C ddl/duckdbtest test -count=1 -v ./...
-      # The repo's lint rules over the test module, its own layer rows among them.
-      - name: lint ddl/duckdbtest
+          for module in ddl/duckdbtest migrate/duckdbtest; do
+            go -C "$module" vet ./...
+            go -C "$module" test -count=1 -v ./...
+          done
+      # The repo's lint rules over the test modules, their own layer rows among them.
+      - name: lint the DuckDB test modules
         if: runner.os == 'Linux'
         run: |
           bin=$(go tool -modfile=tools/golangci-lint.mod -n golangci-lint)
-          cd ddl/duckdbtest
-          "$bin" run --config ../../.golangci.yml ./...
-      - name: govulncheck ddl/duckdbtest
+          for module in ddl/duckdbtest migrate/duckdbtest; do
+            (cd "$module" && "$bin" run --config ../../.golangci.yml ./...)
+          done
+      - name: govulncheck the DuckDB test modules
         if: runner.os == 'Linux'
         run: |
           bin=$(go tool -modfile=tools/govulncheck.mod -n govulncheck)
-          "$bin" -C ddl/duckdbtest -test ./...
+          for module in ddl/duckdbtest migrate/duckdbtest; do
+            "$bin" -C "$module" -test ./...
+          done
       - name: PostgreSQL
         if: runner.os == 'Linux'
         run: |
@@ -211,7 +217,7 @@ jobs:
           cache: false
       # govulncheck is the version tools/govulncheck.mod pins, as the release tier runs it. It exits
       # non-zero on any vulnerability the code calls, which fails the job; nothing is allowed past it.
-      # The root module, then tools/gate, a nested one (ddl/duckdbtest is read by the databases job). govulncheck is built for the
+      # The root module, then tools/gate, a nested one (the DuckDB test modules are read by the databases job). govulncheck is built for the
       # runner, with no GOOS set, since go tool with GOOS set would build it for that system; then
       # GOOS and GOARCH name the system it reads.
       - name: govulncheck

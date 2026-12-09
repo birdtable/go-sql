@@ -201,12 +201,48 @@ linters:
             - $gostd
             - github.com/birdtable/go-sql/ddl$
             - github.com/duckdb/duckdb-go/v2$
+        layers-migrate:
+          files: ["**/migrate/*.go", "!$test"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/birdtable/go-sql/ddl$
+            - github.com/birdtable/go-sql/write$
+        layers-migrate-tests:
+          files: ["**/migrate/*_test.go"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/birdtable/go-sql/ddl$
+            - github.com/birdtable/go-sql/write$
+            - github.com/birdtable/go-sql/migrate$
+            - modernc.org/sqlite$
+        layers-migrate/duckdbtest:
+          files: ["**/migrate/duckdbtest/*.go", "!$test"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/birdtable/go-sql/ddl$
+            - github.com/birdtable/go-sql/write$
+            - github.com/birdtable/go-sql/migrate$
+            - github.com/duckdb/duckdb-go/v2$
+        layers-migrate/duckdbtest-tests:
+          files: ["**/migrate/duckdbtest/*_test.go"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/birdtable/go-sql/ddl$
+            - github.com/birdtable/go-sql/write$
+            - github.com/birdtable/go-sql/migrate$
+            - github.com/duckdb/duckdb-go/v2$
         layers-no-row:
           files:
             - "$all"
             - "!**/write/*.go"
             - "!**/ddl/*.go"
             - "!**/ddl/duckdbtest/*.go"
+            - "!**/migrate/*.go"
+            - "!**/migrate/duckdbtest/*.go"
           deny:
             - pkg: github.com/birdtable/go-sql$
               desc: "a package with no row in layers.yaml imports nothing of the module"

@@ -78,6 +78,8 @@ make each write safe to repeat.
   `Writer.Close`, `Options`, `DefaultMaxBatch` and `ErrClosed`.
 - [`ddl`](https://pkg.go.dev/github.com/birdtable/go-sql/ddl): `Table` and its parts, `Render` for
   `SQLite`, `Postgres` and `DuckDB`, `Goldens`, `CheckGoldens`, `References` and `RenderJSON`.
+- [`migrate`](https://pkg.go.dev/github.com/birdtable/go-sql/migrate): `Run`, `Step`, `Table` and
+  `ErrNewer`.
 
 ```go
 statements, err := ddl.Render(ddl.SQLite, []ddl.Table{{
@@ -88,7 +90,15 @@ statements, err := ddl.Render(ddl.SQLite, []ddl.Table{{
 ```
 
 Each statement may run again on a database that has what it makes. A table already there is left as
-it is: `ddl` does not migrate.
+it is: `ddl` does not migrate. `migrate` does, by the steps you write:
+
+```go
+// w is the database's write.Writer. Give Run every step each time the program starts.
+err := migrate.Run(ctx, w, ddl.SQLite, []migrate.Step{
+	{Version: 1, Statements: []string{`CREATE TABLE events (name TEXT)`}},
+	{Version: 2, Statements: []string{`ALTER TABLE events ADD COLUMN at INTEGER`}},
+})
+```
 
 `write` is built on the standard library's `database/sql`, and `ddl` on the standard library alone.
 The one module `go.mod` requires directly,
