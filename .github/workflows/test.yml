@@ -82,8 +82,10 @@ jobs:
     with:
       # Whole tree every run, as the test job it replaces ran it.
       select: 'off'
-      # The race detector on every system, as the test job ran it wherever cgo is on.
-      race: all
+      # The race detector on every system, as the test job ran it wherever cgo is on: legs runs the
+      # unit job and each os leg under -race, with no race job beside them, so each system has one
+      # job of go-lib's (the organization's repositories share a few macOS runners).
+      race: legs
       # The API gate is task ci's, below: the shared api job does not read the breaks api/breaks
       # records.
       api: false
