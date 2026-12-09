@@ -3,7 +3,7 @@
 # two layers-<path> rules in .golangci.yml, which lint holds every file to; a package not listed here
 # has no rule but layers-no-row, and imports nothing of the module. A package added here takes its two
 # rules there, its folder in layers-no-row's files and its planted package under gate/layers/testdata,
-# in the same commit. ddl and write import nothing past the standard library, no database driver
+# in the same commit. ddl, migrate and write import nothing past the standard library, no database driver
 # either, and have rows so that they stay that way: only their tests import one.
 module: github.com/birdtable/go-sql
 packages:
@@ -13,6 +13,12 @@ packages:
   - path: ddl/duckdbtest
     role: test
     job: ddl's statements run in a real DuckDB, from a module of its own, which alone takes the driver
+  - path: migrate
+    role: library
+    job: the tables of a database that exists, changed one step per version through the one writer
+  - path: migrate/duckdbtest
+    role: test
+    job: migrate run in a real DuckDB, from a module of its own, which alone takes the driver
   - path: write
     role: library
     job: the one writer of a database, over database/sql, which makes waiting writes in one transaction

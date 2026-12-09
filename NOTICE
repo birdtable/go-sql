@@ -4,8 +4,8 @@ Copyright 2026 The go-sql Authors
 This product is licensed under the Apache License 2.0 (see LICENSE).
 
 The library uses no module outside the standard library: a program that imports it builds no
-third-party code of this module. Its tests use a SQLite driver, modernc.org/sqlite, and the module
-ddl/duckdbtest tests with a DuckDB driver. No build of the library takes either, and each keeps its
-own licence.
+third-party code of this module. Its tests use a SQLite driver, modernc.org/sqlite, and the modules
+ddl/duckdbtest and migrate/duckdbtest test with a DuckDB driver. No build of the library takes either
+driver, and each keeps its own licence.
 
 write and ddl were first written as part of skein.
