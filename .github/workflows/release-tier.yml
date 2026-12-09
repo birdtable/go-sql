@@ -150,8 +150,11 @@ jobs:
       - name: PostgreSQL
         if: runner.os == 'Linux'
         run: |
+          # The runner's account reads each file and hands it to psql on stdin, so the postgres account
+          # needs no read of the checkout.
+          as_postgres() { sudo -u postgres psql -v ON_ERROR_STOP=1; }
           sudo systemctl start postgresql.service
-          for run in 1 2; do
-            sudo -u postgres psql -v ON_ERROR_STOP=1 < ddl/testdata/postgres.sql
+          for _ in 1 2; do
+            as_postgres < ddl/testdata/postgres.sql
           done
-          sudo -u postgres psql -v ON_ERROR_STOP=1 < ddl/testdata/postgres_views.sql
+          as_postgres < ddl/testdata/postgres_views.sql
