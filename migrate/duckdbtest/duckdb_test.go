@@ -80,17 +80,19 @@ func TestDuckDBIsMigrated(t *testing.T) {
 // What it costs when this fails: DuckDB's answer to a change a step may want
 // has moved, so a step written to the old answer fails, or a way round it is no
 // longer needed. refused is a part of DuckDB's error, "" where the form holds.
+// breaks, where the form holds a constraint, is a statement the constraint
+// must then refuse, so a form DuckDB takes but does not keep is not called
+// held.
 func TestWhichAlterFormsDuckDBHolds(t *testing.T) {
 	t.Parallel()
-	const constraint = "constraints not yet supported"
-	for _, form := range []struct{ name, statement, refused string }{
-		{"a column", `ALTER TABLE a ADD COLUMN m INTEGER`, ""},
-		{"a column with a default", `ALTER TABLE a ADD COLUMN m INTEGER DEFAULT 7`, ""},
-		{"a column that is NOT NULL", `ALTER TABLE a ADD COLUMN m INTEGER NOT NULL DEFAULT 7`, constraint},
-		{"a column with a CHECK", `ALTER TABLE a ADD COLUMN m INTEGER CHECK (m > 0)`, constraint},
-		{"a column with a unique key", `ALTER TABLE a ADD COLUMN m INTEGER UNIQUE`, constraint},
-		{"a column that is the primary key", `ALTER TABLE a ADD COLUMN m INTEGER PRIMARY KEY`, constraint},
-		{"a primary key on a column there", `ALTER TABLE a ADD PRIMARY KEY (n)`, ""},
+	for _, form := range []struct{ name, statement, refused, breaks string }{
+		{"a column", `ALTER TABLE a ADD COLUMN m INTEGER`, "", ""},
+		{"a column with a default", `ALTER TABLE a ADD COLUMN m INTEGER DEFAULT 7`, "", ""},
+		{"a column that is NOT NULL", `ALTER TABLE a ADD COLUMN m INTEGER NOT NULL DEFAULT 7`, "", `INSERT INTO a (n, m) VALUES (2, NULL)`},
+		{"a column with a CHECK", `ALTER TABLE a ADD COLUMN m INTEGER CHECK (m > 0)`, "CHECK constraints is not supported", ""},
+		{"a column with a unique key", `ALTER TABLE a ADD COLUMN m INTEGER UNIQUE`, "", `INSERT INTO a (n, m) VALUES (2, 5), (3, 5)`},
+		{"a column that is the primary key", `ALTER TABLE a ADD COLUMN m INTEGER PRIMARY KEY`, "PRIMARY KEY constraints is not supported", ""},
+		{"a primary key on a column there", `ALTER TABLE a ADD PRIMARY KEY (n)`, "", `INSERT INTO a (n) VALUES (1)`},
 	} {
 		t.Run(form.name, func(t *testing.T) {
 			t.Parallel()
@@ -112,6 +114,11 @@ func TestWhichAlterFormsDuckDBHolds(t *testing.T) {
 			}
 			if n := count(t, db, `SELECT max(version) FROM migrate_version`); n != want {
 				t.Errorf("the version is %d, want %d", n, want)
+			}
+			if form.breaks != "" && err == nil {
+				if _, err := db.ExecContext(t.Context(), form.breaks); err == nil {
+					t.Errorf("%s was taken: DuckDB took the form and does not keep its constraint", form.breaks)
+				}
 			}
 		})
 	}
