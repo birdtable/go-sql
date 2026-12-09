@@ -183,16 +183,50 @@ func tail(b []byte) string {
 // scopeJob is test.yml's scope job, from its name to the next line indented as a job is.
 func scopeJob(t *testing.T) string {
 	t.Helper()
+	return testJob(t, "scope")
+}
+
+// testJob is the job of test.yml that name names, from its name to the next line indented as a job
+// is.
+func testJob(t *testing.T, name string) string {
+	t.Helper()
 	b, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "test.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, job, ok := strings.Cut(string(b), "\n  scope:\n")
+	_, job, ok := strings.Cut(string(b), "\n  "+name+":\n")
 	if !ok {
-		t.Fatal("test.yml has no scope job")
+		t.Fatalf("test.yml has no %s job", name)
 	}
 	if i := regexp.MustCompile(`\n  [^ \n]`).FindStringIndex(job); i != nil {
 		job = job[:i[0]+1]
 	}
-	return "  scope:\n" + job
+	return "  " + name + ":\n" + job
+}
+
+// TestTheCiCallRunsEverythingOnTheFilesTestsRead holds the ci job's tree-wide list to api/** and
+// hooks/**, the files tests read from outside their own package.
+//
+// What it costs when this fails: under select: module, a file outside every package runs no test,
+// so a pull request that changes api/contract.txt alone (or adds a file to hooks/) lands green
+// without internal/contract's test of the contract (or internal/hookfiles' test of hooks/), and the
+// next code change goes red for it.
+func TestTheCiCallRunsEverythingOnTheFilesTestsRead(t *testing.T) {
+	t.Parallel()
+	_, list, ok := strings.Cut(testJob(t, "ci"), "\n      tree-wide: |\n")
+	if !ok {
+		t.Fatal("test.yml's ci job sets no tree-wide list: a change to api/ or hooks/ alone runs no test")
+	}
+	globs := map[string]bool{}
+	for line := range strings.Lines(list) {
+		if !strings.HasPrefix(line, "        ") {
+			break
+		}
+		globs[strings.TrimSpace(line)] = true
+	}
+	for _, want := range []string{"api/**", "hooks/**"} {
+		if !globs[want] {
+			t.Errorf("test.yml's ci job's tree-wide list lacks %s, so a change there alone runs no test that reads it; it holds %v", want, globs)
+		}
+	}
 }

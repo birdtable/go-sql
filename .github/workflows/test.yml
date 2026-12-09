@@ -1,6 +1,6 @@
 # The pull request's run, the merge gate. The suite on Linux, macOS and Windows, under the race
 # detector wherever cgo is on, with gofmt, vet, golangci-lint, the workflow lint and the module
-# checks, is birdtable/ci's go-lib.yml, whole on every run (select: off); its docs are
+# checks, is birdtable/ci's go-lib.yml, over each module a change reaches (select: module); its docs are
 # docs/go-lib.md there. go-sql's own checks are the jobs beside it: the databases job (DuckDB and
 # PostgreSQL), govulncheck for each system, and task ci, the release tier's other checks, on Linux
 # and Windows. A push from a machine runs only hooks/pre-push, which checks what would leave
@@ -34,8 +34,9 @@ permissions:
 
 jobs:
   # A pull request that changes only the changelog (CHANGELOG.md, .changes/) and images outside testdata/ (docs/mark/'s
-  # marks) runs no other job, and verdict passes it: no test reads either, and the release tier proves the tagged tree
-  # on every system. Anything else runs every job.
+  # marks) runs no other job of go-sql's own, and verdict passes it: no test reads either, and the release tier proves
+  # the tagged tree on every system. The ci call runs on it all the same, for go-lib's leak scan of the commits it
+  # brings. Anything else runs every job.
   scope:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -75,14 +76,25 @@ jobs:
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
   # The shared Go library workflow: the suite on Linux, Windows and macOS, the static checks, the
-  # workflow lint and the module checks.
+  # workflow lint, the module checks and the leak scan. It runs on every pull request, scope or not:
+  # its leaks job scans the commits each one brings, a changelog-only one included, and its own
+  # selection decides what else runs (docs/selection.md there).
   ci:
-    needs: scope
-    if: ${{ needs.scope.outputs.code == 'true' }}
     uses: birdtable/ci/.github/workflows/go-lib.yml@main
     with:
-      # Whole tree every run, as the test job it replaces ran it.
-      select: 'off'
+      # A Go file, or a file in a package or under testdata/, runs the whole module it is in, as the
+      # test job ran the whole tree (package, the default, would run only the importers, a narrowing
+      # this change does not make). A change to tools/gate, the DuckDB test modules, go.mod or
+      # .github/ runs everything. The changelog, documents and docs/mark/'s images run the docs job
+      # and no test.
+      select: module
+      # Files that tests read from outside their package, so module grain alone would run no test
+      # on them: api/ (internal/contract holds api/contract.txt to the tests) and hooks/
+      # (internal/hookfiles lists what it holds). Each runs everything, as tools/ and .github/ do.
+      # tools/gate's TestTheCiCallRunsEverythingOnTheFilesTestsRead holds the list.
+      tree-wide: |
+        api/**
+        hooks/**
       # The race detector on every system, as the test job ran it wherever cgo is on: legs runs the
       # unit job and each os leg under -race, with no race job beside them, so each system has one
       # job of go-lib's (the organization's repositories share a few macOS runners).
@@ -307,7 +319,8 @@ jobs:
 
   # The one check of this workflow that main's rules require, beside public-text. Red unless every
   # job is green, or unless the pull request changes only the changelog or images and scope skipped
-  # the rest. A job added to this file goes in its needs.
+  # go-sql's own jobs (ci always runs, so it is never allowed to skip). A job added to this file goes
+  # in its needs.
   verdict:
     if: ${{ always() }}
     needs: [scope, ci, databases, databases-macos, govulncheck, checks]
@@ -317,4 +330,4 @@ jobs:
       - uses: birdtable/ci/actions/verdict@abee660db6d86480e63d2519a4b0cd3f7f4935eb # main
         with:
           needs: ${{ toJSON(needs) }}
-          may-skip: ${{ needs.scope.outputs.code == 'false' && '["ci","databases","databases-macos","govulncheck","checks"]' || '[]' }}
+          may-skip: ${{ needs.scope.outputs.code == 'false' && '["databases","databases-macos","govulncheck","checks"]' || '[]' }}
