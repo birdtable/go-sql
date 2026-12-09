@@ -6,7 +6,8 @@
 # and Windows. A push from a machine runs only hooks/pre-push, which checks what would leave
 # (hatch leak) and gofmt (hatch fmt), and tests nothing, so these jobs are where a change is tested.
 # The organization's repositories share five macOS jobs at once, and a job that waits for one can
-# wait out its timeout, so macOS runs the suite and the databases job alone. It holds no secret,
+# wait out its timeout, so macOS runs the suite and then the DuckDB step alone, one runner at a
+# time (databases-macos needs ci). It holds no secret,
 # and its token reads the repository's contents alone. Every module is fetched through the public
 # Go module proxy, as a program that imports go-sql fetches them. go-sql's own jobs set up through
 # birdtable/.github's setup-go-lib, which reads the module and build cache on every run, and end
@@ -94,18 +95,15 @@ jobs:
       # A draft is tested as any pull request.
       draft: full
 
-  # databases runs ddl's statements in the two databases the ci job has none of: DuckDB, through
-  # ddl/duckdbtest, and migrate in it through migrate/duckdbtest, modules of their own because the
-  # driver needs cgo, on Linux and macOS; and on Linux
-  # the runner's own PostgreSQL, which is given the golden twice and stops at the first error.
+  # databases runs ddl's statements in the two databases the ci job has none of, on Linux: DuckDB,
+  # through ddl/duckdbtest, and migrate in it through migrate/duckdbtest, modules of their own because
+  # the driver needs cgo; and the runner's own PostgreSQL, which is given the golden twice and stops at
+  # the first error. databases-macos, below, runs the DuckDB step on macOS.
   databases:
+    name: databases (ubuntu-latest)
     needs: scope
     if: ${{ needs.scope.outputs.code == 'true' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
       run:
@@ -123,21 +121,18 @@ jobs:
           done
       # The repo's lint rules over the test modules, their own layer rows among them.
       - name: lint the DuckDB test modules
-        if: runner.os == 'Linux'
         run: |
           bin=$(go tool -modfile=tools/golangci-lint.mod -n golangci-lint)
           for module in ddl/duckdbtest migrate/duckdbtest; do
             (cd "$module" && "$bin" run --config ../../.golangci.yml ./...)
           done
       - name: govulncheck the DuckDB test modules
-        if: runner.os == 'Linux'
         run: |
           bin=$(go tool -modfile=tools/govulncheck.mod -n govulncheck)
           for module in ddl/duckdbtest migrate/duckdbtest; do
             "$bin" -C "$module" -test ./...
           done
       - name: PostgreSQL
-        if: runner.os == 'Linux'
         run: |
           # The runner's account reads each file and hands it to psql on stdin, so the postgres account
           # needs no read of the checkout.
@@ -147,6 +142,32 @@ jobs:
             as_postgres < ddl/testdata/postgres.sql
           done
           as_postgres < ddl/testdata/postgres_views.sql
+      - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0 # main, 9 Dec
+
+  # databases-macos: the DuckDB step on macOS, where the driver's cgo build uses darwin's C toolchain.
+  # It needs ci, so this repository holds one macOS runner at a time: the organization's repositories
+  # share a few, and ci's own macOS leg runs first. It moves into ci's macOS leg once go-lib runs a
+  # caller's step there.
+  databases-macos:
+    name: databases (macos-latest)
+    needs: [scope, ci]
+    if: ${{ needs.scope.outputs.code == 'true' }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0 # main, 9 Dec
+      - name: DuckDB
+        run: |
+          for module in ddl/duckdbtest migrate/duckdbtest; do
+            go -C "$module" vet ./...
+            go -C "$module" test -count=1 -v ./...
+          done
       - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0 # main, 9 Dec
 
   # govulncheck over the library's module and tools/gate, for each system the ci job runs on. A standard library
@@ -289,11 +310,11 @@ jobs:
   # the rest. A job added to this file goes in its needs.
   verdict:
     if: ${{ always() }}
-    needs: [scope, ci, databases, govulncheck, checks]
+    needs: [scope, ci, databases, databases-macos, govulncheck, checks]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: birdtable/ci/actions/verdict@abee660db6d86480e63d2519a4b0cd3f7f4935eb # main
         with:
           needs: ${{ toJSON(needs) }}
-          may-skip: ${{ needs.scope.outputs.code == 'false' && '["ci","databases","govulncheck","checks"]' || '[]' }}
+          may-skip: ${{ needs.scope.outputs.code == 'false' && '["ci","databases","databases-macos","govulncheck","checks"]' || '[]' }}
