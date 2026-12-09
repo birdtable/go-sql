@@ -122,8 +122,12 @@ func TestReferencesCountTheRowsWithNoParent(t *testing.T) {
 	t.Parallel()
 	db := made(t, "0")
 	counts := func() []int {
+		references, err := ddl.References(library())
+		if err != nil {
+			t.Fatal(err)
+		}
 		var out []int
-		for _, r := range ddl.References(library()) {
+		for _, r := range references {
 			var n int
 			if err := db.QueryRowContext(t.Context(), r.Query).Scan(&n); err != nil {
 				t.Fatalf("%s: %v", r.Name, err)
