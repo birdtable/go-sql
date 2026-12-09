@@ -4,7 +4,8 @@
 # passes on all three systems, dispatched at the commit to be tagged, before or after the tag. It
 # publishes nothing, makes no tag, uploads nothing and holds no secret; its token reads the
 # repository's contents alone. Every module is fetched through the public Go module proxy, as
-# test.yml fetches them, and nothing is kept in the Actions cache.
+# test.yml fetches them. Each job sets up through setup-go-lib, which reads the cache test.yml's
+# main runs write; it checks out the input sha, not the run's own commit, so it never writes one.
 #
 # The input sha is the commit, as its full 40-character sha. Anything else is refused by each job's
 # first step, before any checkout, so the three jobs can only run one tree. The value reaches that
@@ -81,10 +82,7 @@ jobs:
             echo "the checkout is at $head, not $SHA, so the tier does not run"
             exit 1
           fi
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: false
+      - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0 # main, 9 Dec
       - name: what this system cannot run
         run: |
           echo "secrets-staged: a fresh checkout has nothing staged, so it scans no file here; secrets scans every commit" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -127,10 +125,7 @@ jobs:
             echo "the checkout is at $head, not $SHA, so the tier does not run"
             exit 1
           fi
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: false
+      - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0 # main, 9 Dec
       - name: DuckDB
         run: |
           for module in ddl/duckdbtest migrate/duckdbtest; do

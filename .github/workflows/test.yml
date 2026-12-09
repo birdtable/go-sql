@@ -6,13 +6,18 @@
 # job that waits for one can wait out its timeout. govulncheck and task ci read the code built for a
 # system by GOOS, so they run on Linux for darwin and windows too, and task ci on Windows as well.
 # It holds no secret, and its token reads the repository's contents alone. Every module is fetched
-# through the public Go module proxy, as a program that imports go-sql fetches them, and nothing is
-# kept in the Actions cache.
+# through the public Go module proxy, as a program that imports go-sql fetches them. Each Go job
+# sets up through birdtable/.github's setup-go-lib, which reads the module and build cache on every
+# run, and ends with setup-go-lib/save, which writes it only from main's own commit on the daily
+# schedule or a dispatch: no pull request's run writes what main's runs read.
 name: test
 
 on:
   pull_request:
-  # No push to main runs it: a landed pull request's tree is the one its own run proved.
+  # No push to main runs it: a landed pull request's tree is the one its own run proved. The
+  # schedule is main's daily run, which proves main again and writes the cache.
+  schedule:
+    - cron: '23 3 * * *'
   workflow_dispatch:
 
 # A newer run for the same branch, pull request or tag cancels the run it supersedes, so that run's
@@ -77,10 +82,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: false
+      - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0 # main, 9 Dec
       - name: go vet
         run: go vet ./...
       # go test runs as the release tier runs it, with the race detector, in shuffled order and never
@@ -118,6 +120,9 @@ jobs:
           if [ "$TEST_OUTCOME" != success ] || [ "$failed" -ne 0 ] || [ "$skipped" -ne 0 ] || [ "$passed" -eq 0 ]; then
             exit 1
           fi
+      # Writes setup-go-lib's cache from main's scheduled or dispatched run alone, and from any
+      # other run writes nothing and says so.
+      - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0 # main, 9 Dec
 
   # databases runs ddl's statements in the two databases the test job has none of: DuckDB, through
   # ddl/duckdbtest, and migrate in it through migrate/duckdbtest, modules of their own because the
@@ -139,10 +144,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: false
+      - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0 # main, 9 Dec
       - name: DuckDB
         run: |
           for module in ddl/duckdbtest migrate/duckdbtest; do
@@ -172,6 +174,7 @@ jobs:
             sudo -u postgres psql -v ON_ERROR_STOP=1 < ddl/testdata/postgres.sql
           done
           sudo -u postgres psql -v ON_ERROR_STOP=1 < ddl/testdata/postgres_views.sql
+      - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0 # main, 9 Dec
 
   # govulncheck over the library's module and tools/gate, for each system the test job runs on. A standard library
   # advisory can reach one system alone (GO-2026-6604 reached Windows alone), and govulncheck reads
@@ -211,10 +214,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: false
+      - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0 # main, 9 Dec
       # govulncheck is the version tools/govulncheck.mod pins, as the release tier runs it. It exits
       # non-zero on any vulnerability the code calls, which fails the job; nothing is allowed past it.
       # The root module, then tools/gate, a nested one (the DuckDB test modules are read by the databases job). govulncheck is built for the
@@ -230,6 +230,7 @@ jobs:
           echo "govulncheck for $TARGET_GOOS/$TARGET_GOARCH"
           GOOS=$TARGET_GOOS GOARCH=$TARGET_GOARCH "$bin" ./...
           GOOS=$TARGET_GOOS GOARCH=$TARGET_GOARCH "$bin" -C tools/gate ./...
+      - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0 # main, 9 Dec
 
   # checks is task ci: the release tier's members but test and vuln, which are the jobs above, and
   # secrets-staged, which reads staged files and has none here. These
@@ -260,10 +261,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: false
+      - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0 # main, 9 Dec
       # task ci's members each have a time limit sized for a warm cache, and go-task starts them
       # together, so the first member to build on a cold runner pays for the whole build inside its
       # own limit. This step does that build once, outside every limit, each part with the
@@ -279,7 +277,8 @@ jobs:
       #   fails the step;
       # - tools/gate's test binary, with CGO_ENABLED=0, compiled and not run;
       # - the standard library and the module for each system vet, build and gate-vet read.
-      # Nothing is kept between runs: the caches are this job's own.
+      # On a warm cache, which setup-go-lib restores from main's last scheduled run, this step
+      # finds most of it built already.
       - name: warm the module and build caches
         run: |
           go mod download
@@ -310,6 +309,7 @@ jobs:
           done
       - name: fmt, vet, lint, gate-vet, gate-lint, layers, workflows, taskfile, build, api, secrets, verify, licenses, notice-check, size, changelog
         run: go tool -modfile=tools/task.mod task ci
+      - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0 # main, 9 Dec
 
   # The one check of this workflow that main's rules require, beside public-text. Red unless every job is green, or
   # unless the pull request changes only the changelog and scope skipped the rest.
