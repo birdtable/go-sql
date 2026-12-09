@@ -88,6 +88,13 @@ jobs:
       # .github/ runs everything. The changelog, documents and docs/mark/'s images run the docs job
       # and no test.
       select: module
+      # Files that tests read from outside their package, so module grain alone would run no test
+      # on them: api/ (internal/contract holds api/contract.txt to the tests) and hooks/
+      # (internal/hookfiles lists what it holds). Each runs everything, as tools/ and .github/ do.
+      # tools/gate's TestTheCiCallRunsEverythingOnTheFilesTestsRead holds the list.
+      tree-wide: |
+        api/**
+        hooks/**
       # The race detector on every system, as the test job ran it wherever cgo is on: legs runs the
       # unit job and each os leg under -race, with no race job beside them, so each system has one
       # job of go-lib's (the organization's repositories share a few macOS runners).
