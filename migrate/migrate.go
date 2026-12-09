@@ -25,10 +25,12 @@ type Step struct {
 }
 
 // versions is [Table].
-var versions = ddl.Table{
-	Name:       Table,
-	Columns:    []ddl.Column{{Name: "version", Type: ddl.Integer}},
-	PrimaryKey: []string{"version"},
+func versions() ddl.Table {
+	return ddl.Table{
+		Name:       Table,
+		Columns:    []ddl.Column{{Name: "version", Type: ddl.Integer}},
+		PrimaryKey: []string{"version"},
+	}
 }
 
 // Run makes, in order, each of steps that w's database has not had. d is the
@@ -42,7 +44,7 @@ func Run(ctx context.Context, w *write.Writer, d ddl.Dialect, steps []Step) erro
 			return fmt.Errorf("migrate: step %d of the list has version %d, want %d", i+1, s.Version, i+1)
 		}
 	}
-	create, err := ddl.Render(d, []ddl.Table{versions})
+	create, err := ddl.Render(d, []ddl.Table{versions()})
 	if err != nil {
 		return err
 	}
@@ -83,7 +85,7 @@ func (s Step) apply(ctx context.Context, tx *sql.Tx) error {
 	}
 	// The version is written as a literal: the databases do not share a
 	// placeholder, and an int's digits are all it can hold.
-	_, err = tx.ExecContext(ctx, "INSERT INTO "+Table+" (version) VALUES ("+strconv.Itoa(s.Version)+")")
+	_, err = tx.ExecContext(ctx, "INSERT INTO "+Table+" (version) VALUES ("+strconv.Itoa(s.Version)+")") //nolint:gosec // G202: Table is a const and the version an int's digits from strconv
 	return err
 }
 

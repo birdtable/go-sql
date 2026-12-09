@@ -58,20 +58,30 @@ func state(t *testing.T, db *sql.DB) []string {
 		`SELECT 'a row ' || n FROM a`,
 		`SELECT 'version ' || version FROM migrate_version ORDER BY version`,
 	} {
-		rows, err := db.QueryContext(t.Context(), query)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for rows.Next() {
-			var s string
-			if err := rows.Scan(&s); err != nil {
-				t.Fatal(err)
-			}
-			out = append(out, s)
-		}
+		out = append(out, column(t, db, query)...)
+	}
+	return out
+}
+
+// column is the one column query answers, a string a row.
+func column(t *testing.T, db *sql.DB, query string) []string {
+	t.Helper()
+	rows, err := db.QueryContext(t.Context(), query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
 		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			t.Error(err)
+		}
+	}()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
 			t.Fatal(err)
 		}
+		out = append(out, s)
 	}
 	return out
 }
