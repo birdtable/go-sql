@@ -34,8 +34,9 @@ permissions:
 
 jobs:
   # A pull request that changes only the changelog (CHANGELOG.md, .changes/) and images outside testdata/ (docs/mark/'s
-  # marks) runs no other job, and verdict passes it: no test reads either, and the release tier proves the tagged tree
-  # on every system. Anything else runs every job.
+  # marks) runs no other job of go-sql's own, and verdict passes it: no test reads either, and the release tier proves
+  # the tagged tree on every system. The ci call runs on it all the same, for go-lib's leak scan of the commits it
+  # brings. Anything else runs every job.
   scope:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -75,10 +76,10 @@ jobs:
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
   # The shared Go library workflow: the suite on Linux, Windows and macOS, the static checks, the
-  # workflow lint and the module checks.
+  # workflow lint, the module checks and the leak scan. It runs on every pull request, scope or not:
+  # its leaks job scans the commits each one brings, a changelog-only one included, and with select:
+  # off the whole suite runs beside it.
   ci:
-    needs: scope
-    if: ${{ needs.scope.outputs.code == 'true' }}
     uses: birdtable/ci/.github/workflows/go-lib.yml@main
     with:
       # Whole tree every run, as the test job it replaces ran it.
@@ -307,7 +308,8 @@ jobs:
 
   # The one check of this workflow that main's rules require, beside public-text. Red unless every
   # job is green, or unless the pull request changes only the changelog or images and scope skipped
-  # the rest. A job added to this file goes in its needs.
+  # go-sql's own jobs (ci always runs, so it is never allowed to skip). A job added to this file goes
+  # in its needs.
   verdict:
     if: ${{ always() }}
     needs: [scope, ci, databases, databases-macos, govulncheck, checks]
@@ -317,4 +319,4 @@ jobs:
       - uses: birdtable/ci/actions/verdict@abee660db6d86480e63d2519a4b0cd3f7f4935eb # main
         with:
           needs: ${{ toJSON(needs) }}
-          may-skip: ${{ needs.scope.outputs.code == 'false' && '["ci","databases","databases-macos","govulncheck","checks"]' || '[]' }}
+          may-skip: ${{ needs.scope.outputs.code == 'false' && '["databases","databases-macos","govulncheck","checks"]' || '[]' }}
