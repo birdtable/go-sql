@@ -15,7 +15,7 @@ permissions:
   contents: read
 jobs:
   ci:
-    uses: birdtable/ci/.github/workflows/go-lib.yml@main
+    uses: birdtable/ci/.github/workflows/go-lib.yml@7edaf14b085603bf34c7c2fd045fd44cfe067d5a # main
     with:
       modules: '[".", "tools/gate"]'
       lint-modules: '["."]'
