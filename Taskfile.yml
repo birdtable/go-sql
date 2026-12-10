@@ -323,13 +323,13 @@ tasks:
         vars: {JOB: ci}
 
   ci-checks-lint:
-    desc: the lint half of the checks job on Windows: warm the caches, then task ci-lint
+    desc: 'the lint half of the checks job on Windows: warm the caches, then task ci-lint'
     cmds:
       - task: ci-warm
         vars: {JOB: ci-lint}
 
   ci-checks-rest:
-    desc: the other half of the checks job on Windows: warm the caches, then task ci-rest
+    desc: 'the other half of the checks job on Windows: warm the caches, then task ci-rest'
     cmds:
       - task: ci-warm
         vars: {JOB: ci-rest}
