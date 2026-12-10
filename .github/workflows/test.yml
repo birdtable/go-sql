@@ -4,6 +4,9 @@ name: test
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
+  # The night runs every job, the databases and the checks with them.
+  schedule:
+    - cron: '23 3 * * *'
   workflow_dispatch:
 concurrency:
   group: test-${{ github.ref }}
@@ -14,6 +17,10 @@ jobs:
   ci:
     uses: birdtable/ci/.github/workflows/go-lib.yml@main
     with:
+      modules: '[".", "tools/gate"]'
+      lint-modules: '["."]'
+      # The checks, changelog and api among them, read history.
+      fetch-depth: 0
       select: module
       tree-wide: |
         api/**
@@ -27,7 +34,7 @@ jobs:
       build-targets: '["darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64", "windows/amd64", "windows/arm64"]'
       vuln-goos: '["darwin", "linux", "windows"]'
       checks-os: '["ubuntu-latest", "windows-latest"]'
-      extra-checks: '[{"task":"ci-databases","timeout":30}, {"task":"ci-checks","systems":["ubuntu-latest","windows-latest"],"timeout":45}]'
+      extra-checks: '[{"task":"ci-databases","timeout":10}, {"task":"ci-checks","systems":["ubuntu-latest","windows-latest"],"timeout":10}]'
   verdict:
     if: always()
     needs: [ci]
