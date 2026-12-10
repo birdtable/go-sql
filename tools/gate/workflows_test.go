@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -227,6 +228,47 @@ func TestTheCiCallRunsEverythingOnTheFilesTestsRead(t *testing.T) {
 	for _, want := range []string{"api/**", "hooks/**"} {
 		if !globs[want] {
 			t.Errorf("test.yml's ci job's tree-wide list lacks %s, so a change there alone runs no test that reads it; it holds %v", want, globs)
+		}
+	}
+}
+
+// TestTheMacOSLegRunsTheDuckDBStep holds the DuckDB step on macOS to ci's macOS leg: the ci job's
+// leg-script runs .github/duckdb.sh on macos-latest, macos is always, the databases job runs the
+// same script on Linux, and the script tests both DuckDB test modules.
+//
+// What it costs when this fails: the DuckDB driver's cgo build on darwin goes untested, as ddl's
+// and migrate's statements in DuckDB on a Mac do, and a pull request that breaks either there lands
+// green. With macos auto or label, the step runs only on a pull request whose os holds macOS, so
+// one that changes ddl alone lands without it.
+func TestTheMacOSLegRunsTheDuckDBStep(t *testing.T) {
+	t.Parallel()
+	const script = ".github/duckdb.sh"
+	ci := testJob(t, "ci")
+	_, rest, ok := strings.Cut(ci, "\n      leg-script: ")
+	if !ok {
+		t.Fatal("test.yml's ci job sets no leg-script: ci's macOS leg runs no DuckDB step")
+	}
+	value, _, _ := strings.Cut(rest, "\n")
+	var legs map[string]string
+	if err := json.Unmarshal([]byte(strings.Trim(value, "'")), &legs); err != nil {
+		t.Fatalf("test.yml's ci job's leg-script %s is not a JSON object of runner to script: %v", value, err)
+	}
+	if legs["macos-latest"] != script {
+		t.Errorf("test.yml's ci job's leg-script runs %q on macos-latest, not %s: the DuckDB step does not run on macOS", legs["macos-latest"], script)
+	}
+	if !strings.Contains(ci, "\n      macos: always\n") {
+		t.Error("test.yml's ci job does not set macos: always: with auto or label, the DuckDB step on macOS runs only on a pull request whose os holds macOS")
+	}
+	if !strings.Contains(testJob(t, "databases"), "\n        run: bash "+script+"\n") {
+		t.Errorf("test.yml's databases job does not run %s: Linux and macOS run different DuckDB steps", script)
+	}
+	b, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(script)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"ddl/duckdbtest", "migrate/duckdbtest", `go -C "$module" test`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("%s does not hold %s: the DuckDB step tests less than both modules", script, want)
 		}
 	}
 }
