@@ -312,55 +312,13 @@ tasks:
     cmds:
       - |
         bash .github/duckdb.sh
-      - |
-        bin=$(go tool -modfile=tools/golangci-lint.mod -n golangci-lint)
-        for module in ddl/duckdbtest migrate/duckdbtest; do
-          (cd "$module" && "$bin" run --config ../../.golangci.yml ./...)
-        done
-      - |
-        bin=$(go tool -modfile=tools/govulncheck.mod -n govulncheck)
-        for module in ddl/duckdbtest migrate/duckdbtest; do
-          "$bin" -C "$module" -test ./...
-        done
-      - |
-        # The runner's account reads each file and hands it to psql on stdin, so the postgres account
-        # needs no read of the checkout.
-        as_postgres() { sudo -u postgres psql -v ON_ERROR_STOP=1; }
-        sudo systemctl start postgresql.service
-        for _ in 1 2; do
-          as_postgres < ddl/testdata/postgres.sql
-        done
-        as_postgres < ddl/testdata/postgres_views.sql
+      - bash .github/ci/ci-databases.sh
+      - bash .github/ci/ci-databases-2.sh
+      - bash .github/ci/ci-databases-3.sh
 
   ci-checks:
     desc: 'test.yml''s checks job, as birdtable/ci tools/callers moved it'
     cmds:
-      - |
-        go mod download
-        go -C tools/gate mod download
-        for m in tools/*.mod; do
-          go tool -modfile="$m" -n "$(basename "$m" .mod)" > /dev/null
-        done
-        for t in golangci-lint apidiff apigate; do
-          CGO_ENABLED=0 go tool -modfile="tools/$t.mod" -n "$t" > /dev/null
-        done
-        usage() {
-          if out=$(CGO_ENABLED=0 "$@" 2>&1); then
-            return 0
-          fi
-          case $out in
-            "gate: a step is the first argument"* | "measure takes one word"* | "usage: removed"*) ;;
-            *) printf '%s\n' "$out"; return 1 ;;
-          esac
-        }
-        usage go -C tools/gate run .
-        usage go run ./internal/cmd/measure
-        usage go run ./internal/contract/removed
-        mkdir -p "$RUNNER_TEMP/warm"
-        CGO_ENABLED=0 go -C tools/gate test -c -o "$RUNNER_TEMP/warm/" ./...
-        for p in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
-          CGO_ENABLED=0 GOOS=${p%/*} GOARCH=${p#*/} go build std ./...
-          CGO_ENABLED=0 GOOS=${p%/*} GOARCH=${p#*/} go -C tools/gate build -o "$RUNNER_TEMP/warm/gate-${p%/*}-${p#*/}" .
-        done
+      - bash .github/ci/ci-checks.sh
       - |
         go tool -modfile=tools/task.mod task ci
