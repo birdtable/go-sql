@@ -317,8 +317,33 @@ tasks:
       - bash .github/ci/ci-databases-3.sh
 
   ci-checks:
-    desc: 'test.yml''s checks job, as birdtable/ci tools/callers moved it'
+    desc: 'test.yml''s checks job on Linux: warm the caches, then task ci'
+    cmds:
+      - task: ci-warm
+        vars: {JOB: ci}
+
+  ci-checks-lint:
+    desc: the lint half of the checks job on Windows: warm the caches, then task ci-lint
+    cmds:
+      - task: ci-warm
+        vars: {JOB: ci-lint}
+
+  ci-checks-rest:
+    desc: the other half of the checks job on Windows: warm the caches, then task ci-rest
+    cmds:
+      - task: ci-warm
+        vars: {JOB: ci-rest}
+
+  ci-lint:
+    desc: the lint half of task ci
+    deps: [fmt, vet, lint, gate-vet, gate-lint, layers]
+
+  ci-rest:
+    desc: the rest of task ci
+    deps: [workflows, taskfile, build, api, secrets, verify, licenses, notice-check, size, changelog]
+
+  ci-warm:
+    internal: true
     cmds:
       - bash .github/ci/ci-checks.sh
-      - |
-        go tool -modfile=tools/task.mod task ci
+      - go tool -modfile=tools/task.mod task {{.JOB}}
