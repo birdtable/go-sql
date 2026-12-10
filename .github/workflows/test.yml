@@ -15,7 +15,7 @@ permissions:
   contents: read
 jobs:
   ci:
-    uses: birdtable/ci/.github/workflows/go-lib.yml@7edaf14b085603bf34c7c2fd045fd44cfe067d5a # main
+    uses: birdtable/ci/.github/workflows/go-lib.yml@c8493bcb74495357f34b48b5a1d465ade96298e0 # main
     with:
       modules: '[".", "tools/gate"]'
       lint-modules: '["."]'
@@ -42,6 +42,6 @@ jobs:
     timeout-minutes: 5
     steps:
       # A commit of birdtable/ci's main, which Dependabot moves on.
-      - uses: birdtable/ci/actions/verdict@077c7642edae75468549a600da9e600842b5730e # main
+      - uses: birdtable/ci/actions/verdict@c8493bcb74495357f34b48b5a1d465ade96298e0 # main
         with:
           needs: ${{ toJSON(needs) }}
