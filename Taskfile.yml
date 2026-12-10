@@ -305,3 +305,65 @@ tasks:
   release-members:
     internal: true
     deps: [fmt, vet, lint, gate-vet, gate-lint, layers, workflows, secrets-staged, taskfile, build, api, test, secrets, vuln, verify, licenses, notice-check, size, changelog]
+
+  # The jobs birdtable/ci tools/callers moved out of the workflows, each run by go-lib's extra-checks.
+  ci-databases:
+    desc: 'test.yml''s databases job, as birdtable/ci tools/callers moved it'
+    cmds:
+      - |
+        bash .github/duckdb.sh
+      - bash .github/ci/ci-databases.sh
+      - bash .github/ci/ci-databases-2.sh
+      - bash .github/ci/ci-databases-3.sh
+
+  ci-checks:
+    desc: 'test.yml''s checks job on Linux: warm the caches, then task ci'
+    cmds:
+      - task: ci-warm
+        vars: {JOB: ci}
+
+  ci-checks-lint:
+    desc: 'golangci-lint, one third of the checks job on Windows: warm the caches, then task ci-lint'
+    cmds:
+      - task: ci-warm
+        vars: {JOB: ci-lint}
+
+  ci-checks-gate:
+    desc: 'the gate module vet and lint and the layers check, one third of the checks job on Windows: warm the caches, then task ci-gate'
+    cmds:
+      - task: ci-warm
+        vars: {JOB: ci-gate}
+
+  ci-checks-vet:
+    desc: 'fmt and vet, one third of the checks job on Windows: warm the caches, then task ci-vet'
+    cmds:
+      - task: ci-warm
+        vars: {JOB: ci-vet}
+
+  ci-checks-rest:
+    desc: 'the rest of the checks job on Windows: warm the caches, then task ci-rest'
+    cmds:
+      - task: ci-warm
+        vars: {JOB: ci-rest}
+
+  ci-lint:
+    desc: golangci-lint, a third of task ci
+    deps: [lint]
+
+  ci-gate:
+    desc: the gate module vet and lint and the layers check, a third of task ci
+    deps: [gate-vet, gate-lint, layers]
+
+  ci-vet:
+    desc: fmt and vet, a third of task ci
+    deps: [fmt, vet]
+
+  ci-rest:
+    desc: the rest of task ci, the last third
+    deps: [workflows, taskfile, build, api, secrets, verify, licenses, notice-check, size, changelog]
+
+  ci-warm:
+    internal: true
+    cmds:
+      - bash .github/ci/ci-checks.sh
+      - go tool -modfile=tools/task.mod task {{.JOB}}

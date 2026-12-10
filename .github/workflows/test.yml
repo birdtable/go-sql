@@ -1,312 +1,48 @@
-# The pull request's run, the merge gate. The suite on Linux, macOS and Windows, under the race
-# detector wherever cgo is on, with gofmt, vet, golangci-lint, the workflow lint and the module
-# checks, is birdtable/ci's go-lib.yml, over each module a change reaches (select: module); its docs are
-# docs/go-lib.md there. go-sql's own checks are the jobs beside it: the databases job (DuckDB and
-# PostgreSQL), govulncheck for each system, and task ci, the release tier's other checks, on Linux
-# and Windows. A push from a machine runs only hooks/pre-push, which checks what would leave
-# (hatch leak) and gofmt (hatch fmt), and tests nothing, so these jobs are where a change is tested.
-# The organization's repositories share five macOS jobs at once, and a job that waits for one can
-# wait out its timeout, so macOS runs the suite and then the DuckDB step in one job, ci's macOS
-# leg (the go-lib call's leg-script). It holds no secret,
-# and its token reads the repository's contents alone. Every module is fetched through the public
-# Go module proxy, as a program that imports go-sql fetches them. go-sql's own jobs set up through
-# birdtable/.github's setup-go-lib, which reads the module and build cache on every run, and end
-# with setup-go-lib/save, which writes it only from main's own commit on the daily schedule or a
-# dispatch: no pull request's run writes what main's runs read.
+# .github/workflows/test.yml: the go-lib preset, written by birdtable/ci tools/callers from this file's
+# earlier jobs. What each job does and every setting: birdtable/ci docs/go-lib.md
 name: test
-
 on:
   pull_request:
-  # No push to main runs it: a landed pull request's tree is the one its own run proved. The
-  # schedule is main's daily run, which proves main again and writes the cache.
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+  # The night runs every job, the databases and the checks with them.
   schedule:
     - cron: '23 3 * * *'
   workflow_dispatch:
-
-# A newer run for the same branch, pull request or tag cancels the run it supersedes, so that run's
-# runners go back to the pool.
 concurrency:
   group: test-${{ github.ref }}
   cancel-in-progress: true
-
 permissions:
   contents: read
-
 jobs:
-  # A pull request that changes only the changelog (CHANGELOG.md, .changes/) and images outside testdata/ (docs/mark/'s
-  # marks) runs no other job of go-sql's own, and verdict passes it: no test reads either, and the release tier proves
-  # the tagged tree on every system. The ci call runs on it all the same, for go-lib's leak scan of the commits it
-  # brings. Anything else runs every job.
-  scope:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      code: ${{ steps.diff.outputs.code }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ github.event_name == 'pull_request' }}
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      - id: diff
-        timeout-minutes: 2
-        shell: bash
-        env:
-          EVENT: ${{ github.event_name }}
-        run: |
-          code=true
-          if [ "$EVENT" = pull_request ]; then
-            # The pull request's merge commit against its first parent, main: exactly what the pull request changes.
-            # --no-renames lists a renamed file by both names, so a code file renamed into .changes/ still
-            # counts as code (tools/gate's TestTheScopeJobSeesBothNamesOfARename holds it).
-            files=$(git diff --no-renames --name-only HEAD^1 HEAD) || files=
-            # Not code: the changelog, and an image by its extension, unless it is under testdata/, where a test
-            # may read it. Each grep reads a here-string, not a pipe: grep -q stops at the first match, and under
-            # pipefail a printf left writing would fail the pipe. Only exit 1, no line matched, from both greps
-            # skips: a grep that fails exits 2 and leaves code=true (TestTheScopeStepFindsCodeInALongFileList).
-            other=0
-            grep -qvE '^(CHANGELOG\.md|\.changes/.+|.+\.(svg|png|jpe?g|gif|webp))$' <<<"$files" || other=$?
-            fixture=0
-            grep -qE '(^|/)testdata/' <<<"$files" || fixture=$?
-            if [ -n "$files" ] && [ "$other" = 1 ] && [ "$fixture" = 1 ]; then
-              code=false
-            fi
-          fi
-          echo "changed files: ${files:-(not a pull request)}; code=$code"
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-
-  # The shared Go library workflow: the suite on Linux, Windows and macOS, the static checks, the
-  # workflow lint, the module checks and the leak scan. It runs on every pull request, scope or not:
-  # its leaks job scans the commits each one brings, a changelog-only one included, and its own
-  # selection decides what else runs (docs/selection.md there).
   ci:
-    uses: birdtable/ci/.github/workflows/go-lib.yml@main
+    uses: birdtable/ci/.github/workflows/go-lib.yml@c8493bcb74495357f34b48b5a1d465ade96298e0 # main
     with:
-      # A Go file, or a file in a package or under testdata/, runs the whole module it is in, as the
-      # test job ran the whole tree (package, the default, would run only the importers, a narrowing
-      # this change does not make). A change to tools/gate, the DuckDB test modules, go.mod or
-      # .github/ runs everything. The changelog, documents and docs/mark/'s images run the docs job
-      # and no test.
+      modules: '[".", "tools/gate"]'
+      lint-modules: '["."]'
+      # The checks, changelog and api among them, read history.
+      fetch-depth: 0
       select: module
-      # Files that tests read from outside their package, so module grain alone would run no test
-      # on them: api/ (internal/contract holds api/contract.txt to the tests) and hooks/
-      # (internal/hookfiles lists what it holds). Each runs everything, as tools/ and .github/ do.
-      # tools/gate's TestTheCiCallRunsEverythingOnTheFilesTestsRead holds the list.
       tree-wide: |
         api/**
         hooks/**
-      # The race detector on every system, as the test job ran it wherever cgo is on: legs runs the
-      # unit job and each os leg under -race, with no race job beside them, so each system has one
-      # job of go-lib's (the organization's repositories share a few macOS runners).
       race: legs
-      # The API gate is task ci's, below: the shared api job does not read the breaks api/breaks
-      # records.
       api: false
-      # go-sql pins no rulebook: .gragas/ holds nothing.
       gragas: 'off'
-      # A draft is tested as any pull request.
       draft: full
-      # The DuckDB step on macOS, where the driver's cgo build uses darwin's C toolchain: ci's macOS
-      # leg runs .github/duckdb.sh once its suite is green, so this repository holds one macOS runner
-      # at a time (the organization's repositories share a few). The databases job runs the same
-      # script on Linux.
       leg-script: '{"macos-latest": ".github/duckdb.sh"}'
-      # macOS on every pull request, so the DuckDB step there too: with auto or label it would run
-      # only on a pull request whose os holds macOS. tools/gate's TestTheMacOSLegRunsTheDuckDBStep
-      # holds both settings.
       macos: always
-
-  # databases runs ddl's statements in the two databases the ci job has none of, on Linux: DuckDB,
-  # through ddl/duckdbtest, and migrate in it through migrate/duckdbtest, modules of their own because
-  # the driver needs cgo; and the runner's own PostgreSQL, which is given the golden twice and stops at
-  # the first error. ci's macOS leg runs the DuckDB step on macOS, through the same script.
-  databases:
-    name: databases (ubuntu-latest)
-    needs: scope
-    if: ${{ needs.scope.outputs.code == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0 # main, 9 Dec
-      - name: DuckDB
-        run: bash .github/duckdb.sh
-      # The repo's lint rules over the test modules, their own layer rows among them.
-      - name: lint the DuckDB test modules
-        run: |
-          bin=$(go tool -modfile=tools/golangci-lint.mod -n golangci-lint)
-          for module in ddl/duckdbtest migrate/duckdbtest; do
-            (cd "$module" && "$bin" run --config ../../.golangci.yml ./...)
-          done
-      - name: govulncheck the DuckDB test modules
-        run: |
-          bin=$(go tool -modfile=tools/govulncheck.mod -n govulncheck)
-          for module in ddl/duckdbtest migrate/duckdbtest; do
-            "$bin" -C "$module" -test ./...
-          done
-      - name: PostgreSQL
-        run: |
-          # The runner's account reads each file and hands it to psql on stdin, so the postgres account
-          # needs no read of the checkout.
-          as_postgres() { sudo -u postgres psql -v ON_ERROR_STOP=1; }
-          sudo systemctl start postgresql.service
-          for _ in 1 2; do
-            as_postgres < ddl/testdata/postgres.sql
-          done
-          as_postgres < ddl/testdata/postgres_views.sql
-      - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0 # main, 9 Dec
-
-  # govulncheck over the library's module and tools/gate, for each system the ci job runs on. A standard library
-  # advisory can reach one system alone (GO-2026-6604 reached Windows alone), and govulncheck reads
-  # the files GOOS and GOARCH select, as go build does, so each system has a job of its own, on Linux:
-  # linux/amd64, darwin/arm64 and windows/amd64, the systems and architectures of the ci job's
-  # runners. Neither of the two modules it reads has a cgo file, and darwin's standard library reads the same files with
-  # cgo on or off, so the job reads what a run on a Mac or on Windows read.
-  govulncheck:
-    needs: scope
-    if: ${{ needs.scope.outputs.code == 'true' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - goos: linux
-            goarch: amd64
-          - goos: darwin
-            goarch: arm64
-          - goos: windows
-            goarch: amd64
-    name: govulncheck (${{ matrix.goos }}/${{ matrix.goarch }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        shell: bash
-    # The standard library govulncheck checks is the toolchain's that runs it. With GOTOOLCHAIN
-    # local in its environment, setup-go installs the version of go.mod's go line, never of a
-    # toolchain line go.mod may hold (a setup-go without it would take that one), and local holds
-    # every go command here to it, not to one that tools/govulncheck.mod's own toolchain line
-    # would switch to. So this job checks the go line's standard library, a caller's floor: a
-    # fix in a later toolchain clears it only once the go line moves to that version, and a
-    # toolchain line alone does not.
-    env:
-      GOTOOLCHAIN: local
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0 # main, 9 Dec
-      # govulncheck is the version tools/govulncheck.mod pins, as the release tier runs it. It exits
-      # non-zero on any vulnerability the code calls, which fails the job; nothing is allowed past it.
-      # The root module, then tools/gate, a nested one (the DuckDB test modules are read by the databases job). govulncheck is built for the
-      # runner, with no GOOS set, since go tool with GOOS set would build it for that system; then
-      # GOOS and GOARCH name the system it reads.
-      - name: govulncheck
-        env:
-          TARGET_GOOS: ${{ matrix.goos }}
-          TARGET_GOARCH: ${{ matrix.goarch }}
-        run: |
-          go version
-          bin=$(go tool -modfile=tools/govulncheck.mod -n govulncheck)
-          echo "govulncheck for $TARGET_GOOS/$TARGET_GOARCH"
-          GOOS=$TARGET_GOOS GOARCH=$TARGET_GOARCH "$bin" ./...
-          GOOS=$TARGET_GOOS GOARCH=$TARGET_GOARCH "$bin" -C tools/gate ./...
-      - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0 # main, 9 Dec
-
-  # checks is task ci: the release tier's members but test and vuln, which are the jobs above, and
-  # secrets-staged, which reads staged files and has none here. These
-  # were the push tier's members, which a push from a machine no longer runs. vet, build, lint,
-  # gate-vet, gate-lint, api, licenses and notice-check set GOOS for linux, darwin and windows, so
-  # one run on Linux checks all three. layers sets linux and windows on every runner, as it did on
-  # macOS, and lint's depguard holds darwin's files to the same rows. GOOS is not set around task ci,
-  # which would build task and each pinned tool for a system the runner cannot run. api reads the
-  # last tag and secrets the whole history, so the clone is whole; changelog parses every fragment
-  # in .changes/unreleased. It runs on Windows too, which no GOOS on Linux stands for: there the
-  # Taskfile's commands and the pinned tools run as a Windows contributor runs them. It does not run
-  # on macOS, whose hosted runners are few. No other system is
-  # cross-built here.
-  checks:
-    needs: scope
-    if: ${{ needs.scope.outputs.code == 'true' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0 # main, 9 Dec
-      # task ci's members each have a time limit sized for a warm cache, and go-task starts them
-      # together, so the first member to build on a cold runner pays for the whole build inside its
-      # own limit. This step does that build once, outside every limit, each part with the
-      # environment its members use, since CGO_ENABLED is part of a cached executable's key:
-      # - the modules, the root's and tools/gate's;
-      # - each pinned tool, as the Taskfile starts it, with the shell's CGO_ENABLED (task, actionlint,
-      #   changie, gitleaks, go-licenses), golangci-lint with CGO_ENABLED=0 as well, as tools/gate
-      #   starts it for lint, gate-lint and layers, and apidiff and apigate with it too (api);
-      # - the executables go run caches, with CGO_ENABLED=0: tools/gate (lint, gate-lint, layers,
-      #   build, notice-check, contract), internal/cmd/measure (size, and notice-check through the
-      #   gate) and internal/contract/removed (contract). Each is built by a run that only asks for
-      #   its usage, which it prints and runs no check; any other output, a build error among them,
-      #   fails the step;
-      # - tools/gate's test binary, with CGO_ENABLED=0, compiled and not run;
-      # - the standard library and the module for each system vet, build and gate-vet read.
-      # On a warm cache, which setup-go-lib restores from main's last scheduled run, this step
-      # finds most of it built already.
-      - name: warm the module and build caches
-        run: |
-          go mod download
-          go -C tools/gate mod download
-          for m in tools/*.mod; do
-            go tool -modfile="$m" -n "$(basename "$m" .mod)" > /dev/null
-          done
-          for t in golangci-lint apidiff apigate; do
-            CGO_ENABLED=0 go tool -modfile="tools/$t.mod" -n "$t" > /dev/null
-          done
-          usage() {
-            if out=$(CGO_ENABLED=0 "$@" 2>&1); then
-              return 0
-            fi
-            case $out in
-              "gate: a step is the first argument"* | "measure takes one word"* | "usage: removed"*) ;;
-              *) printf '%s\n' "$out"; return 1 ;;
-            esac
-          }
-          usage go -C tools/gate run .
-          usage go run ./internal/cmd/measure
-          usage go run ./internal/contract/removed
-          mkdir -p "$RUNNER_TEMP/warm"
-          CGO_ENABLED=0 go -C tools/gate test -c -o "$RUNNER_TEMP/warm/" ./...
-          for p in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
-            CGO_ENABLED=0 GOOS=${p%/*} GOARCH=${p#*/} go build std ./...
-            CGO_ENABLED=0 GOOS=${p%/*} GOARCH=${p#*/} go -C tools/gate build -o "$RUNNER_TEMP/warm/gate-${p%/*}-${p#*/}" .
-          done
-      - name: fmt, vet, lint, gate-vet, gate-lint, layers, workflows, taskfile, build, api, secrets, verify, licenses, notice-check, size, changelog
-        run: go tool -modfile=tools/task.mod task ci
-      - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0 # main, 9 Dec
-
-  # The one check of this workflow that main's rules require, beside public-text. Red unless every
-  # job is green, or unless the pull request changes only the changelog or images and scope skipped
-  # go-sql's own jobs (ci always runs, so it is never allowed to skip). A job added to this file goes
-  # in its needs.
+      build-targets: '["darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64", "windows/amd64", "windows/arm64"]'
+      vuln-goos: '["darwin", "linux", "windows"]'
+      checks-os: '["ubuntu-latest", "windows-latest"]'
+      extra-checks: '[{"task":"ci-databases", "timeout":10, "paths":["**"]}, {"task":"ci-checks", "systems":["ubuntu-latest"], "timeout":10, "paths":["**"]}, {"task":"ci-checks-lint", "systems":["windows-latest"], "timeout":10, "paths":["**"]}, {"task":"ci-checks-gate", "systems":["windows-latest"], "timeout":10, "paths":["**"]}, {"task":"ci-checks-vet", "systems":["windows-latest"], "timeout":10, "paths":["**"]}, {"task":"ci-checks-rest", "systems":["windows-latest"], "timeout":10, "paths":["**"]}]'
   verdict:
-    if: ${{ always() }}
-    needs: [scope, ci, databases, govulncheck, checks]
+    if: always()
+    needs: [ci]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
-      - uses: birdtable/ci/actions/verdict@abee660db6d86480e63d2519a4b0cd3f7f4935eb # main
+      # A commit of birdtable/ci's main, which Dependabot moves on.
+      - uses: birdtable/ci/actions/verdict@c8493bcb74495357f34b48b5a1d465ade96298e0 # main
         with:
           needs: ${{ toJSON(needs) }}
-          may-skip: ${{ needs.scope.outputs.code == 'false' && '["databases","govulncheck","checks"]' || '[]' }}
+          proof: true
