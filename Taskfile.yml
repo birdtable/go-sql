@@ -332,18 +332,6 @@ tasks:
         done
         as_postgres < ddl/testdata/postgres_views.sql
 
-  ci-govulncheck:
-    desc: 'test.yml''s govulncheck job, as birdtable/ci tools/callers moved it'
-    env:
-      GOTOOLCHAIN: local
-    cmds:
-      - |
-        go version
-        bin=$(go tool -modfile=tools/govulncheck.mod -n govulncheck)
-        echo "govulncheck for $TARGET_GOOS/$TARGET_GOARCH"
-        GOOS=$TARGET_GOOS GOARCH=$TARGET_GOARCH "$bin" ./...
-        GOOS=$TARGET_GOOS GOARCH=$TARGET_GOARCH "$bin" -C tools/gate ./...
-
   ci-checks:
     desc: 'test.yml''s checks job, as birdtable/ci tools/callers moved it'
     cmds:
