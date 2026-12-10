@@ -1,0 +1,39 @@
+# .github/workflows/nightly.yml: the go-nightly preset, written by birdtable/ci tools/callers from this file's
+# earlier jobs. What each job does and every setting: birdtable/ci docs/go-nightly.md
+name: nightly
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  nightly:
+    uses: birdtable/ci/.github/workflows/go-nightly.yml@main
+    with:
+      race: legs
+  verdict:
+    if: always()
+    needs: nightly
+    runs-on: ubuntu-latest
+    steps:
+      - uses: birdtable/ci/actions/verdict@077c7642edae75468549a600da9e600842b5730e # main
+        with:
+          needs: ${{ toJSON(needs) }}
+          proof: true
+  report:
+    if: always()
+    needs: nightly
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      actions: write
+    steps:
+      # The report writes, so it runs at a full commit, passed again as ref.
+      - uses: birdtable/ci/actions/nightly-report@263a346b2a84742756b03e2d749325d4c9e834b2 # main
+        with:
+          ref: 263a346b2a84742756b03e2d749325d4c9e834b2
+          result: ${{ needs.nightly.result }}
+          moved: ${{ needs.nightly.outputs.moved }}
+          vuln: ${{ needs.nightly.outputs.vuln }}
