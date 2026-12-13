@@ -3,23 +3,25 @@
 name: test
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
-  # The night runs every job, the databases and the checks with them.
-  schedule:
-    - cron: '23 3 * * *'
-  workflow_dispatch:
+    types: [labeled, ready_for_review, synchronize]
+  merge_group:
+  push:
+    branches: [main]
+# birdtable/ci's standard concurrency block, skein's: a newer run of a drain's ready pull request, or of
+# a pull request labelled ci:full, cancels the older one; no other run is ever cancelled, and each
+# group starts with this file's name. What it reads: birdtable/ci docs/own-ci.md
 concurrency:
   group: >-
-    ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
-    && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/drain-')
-    && !startsWith(github.head_ref, 'drain-') && !startsWith(github.ref, 'refs/tags/')
-    && !(github.event.action == 'synchronize' && github.event.pull_request.draft)
-    && github.workflow_ref || github.run_id }}
-  cancel-in-progress: true
+    ${{ github.event_name != 'pull_request' && format('test-{0}', github.run_id)
+    || startsWith(github.head_ref, 'drain-') && (github.event.pull_request.draft != true && github.event.action != 'synchronize' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && format('test-{0}', github.ref)
+    || !startsWith(github.head_ref, 'drain-') && contains(github.event.pull_request.labels.*.name, 'ci:full') && format('test-ci-full-{0}', github.ref)
+    || format('test-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && (startsWith(github.head_ref, 'drain-') || contains(github.event.pull_request.labels.*.name, 'ci:full')) }}
 permissions:
   contents: read
 jobs:
   ci:
+    if: ${{ !github.event.repository.private && (github.event_name == 'merge_group' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ci:full') || startsWith(github.head_ref, 'drain-') && github.event.pull_request.draft != true && github.event.action != 'synchronize')) }}
     uses: birdtable/ci/.github/workflows/go-lib.yml@469dd91c8b5c4a27d2b87b4fee4e77bbfbfc0a43 # main
     with:
       modules: '[".", "tools/gate"]'
@@ -41,7 +43,7 @@ jobs:
       checks-os: '["ubuntu-latest", "windows-latest"]'
       extra-checks: '[{"task":"ci-databases", "timeout":10, "paths":["**"]}, {"task":"ci-checks", "systems":["ubuntu-latest"], "timeout":10, "paths":["**"]}, {"task":"ci-checks-lint", "systems":["windows-latest"], "timeout":10, "paths":["**"]}, {"task":"ci-checks-gate", "systems":["windows-latest"], "timeout":10, "paths":["**"]}, {"task":"ci-checks-vet", "systems":["windows-latest"], "timeout":10, "paths":["**"]}, {"task":"ci-checks-rest", "systems":["windows-latest"], "timeout":10, "paths":["**"]}]'
   verdict:
-    if: always()
+    if: ${{ !github.event.repository.private && always() && github.event_name != 'push' }}
     needs: [ci]
     runs-on: ubuntu-latest
     timeout-minutes: 5
