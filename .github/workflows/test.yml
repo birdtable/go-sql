@@ -3,19 +3,26 @@
 name: test
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
-  # The night runs every job, the databases and the checks with them.
-  schedule:
-    - cron: '23 3 * * *'
-  workflow_dispatch:
+    types: [labeled, ready_for_review, synchronize]
+  merge_group:
+  push:
+    branches: [main]
+# birdtable/ci's standard concurrency block, skein's: a newer run of a drain's ready pull request, or of
+# a pull request labelled ci:full, cancels the older one; no other run is ever cancelled, and each
+# group starts with this file's name. What it reads: birdtable/ci docs/own-ci.md
 concurrency:
-  group: test-${{ github.ref }}
-  cancel-in-progress: true
+  group: >-
+    ${{ github.event_name != 'pull_request' && format('test-{0}', github.run_id)
+    || startsWith(github.head_ref, 'drain-') && (github.event.pull_request.draft != true && github.event.action != 'synchronize' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && format('test-{0}', github.ref)
+    || !startsWith(github.head_ref, 'drain-') && contains(github.event.pull_request.labels.*.name, 'ci:full') && format('test-ci-full-{0}', github.ref)
+    || format('test-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && (startsWith(github.head_ref, 'drain-') || contains(github.event.pull_request.labels.*.name, 'ci:full')) }}
 permissions:
   contents: read
 jobs:
   ci:
-    uses: birdtable/ci/.github/workflows/go-lib.yml@c8493bcb74495357f34b48b5a1d465ade96298e0 # main
+    if: ${{ !github.event.repository.private && (github.event_name == 'merge_group' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ci:full') || startsWith(github.head_ref, 'drain-') && github.event.pull_request.draft != true && github.event.action != 'synchronize')) }}
+    uses: birdtable/ci/.github/workflows/go-lib.yml@df84abe081e3b1c606d3ba2d48bbdd831d1e598a # main
     with:
       modules: '[".", "tools/gate"]'
       lint-modules: '["."]'
@@ -36,13 +43,14 @@ jobs:
       checks-os: '["ubuntu-latest", "windows-latest"]'
       extra-checks: '[{"task":"ci-databases", "timeout":10, "paths":["**"]}, {"task":"ci-checks", "systems":["ubuntu-latest"], "timeout":10, "paths":["**"]}, {"task":"ci-checks-lint", "systems":["windows-latest"], "timeout":10, "paths":["**"]}, {"task":"ci-checks-gate", "systems":["windows-latest"], "timeout":10, "paths":["**"]}, {"task":"ci-checks-vet", "systems":["windows-latest"], "timeout":10, "paths":["**"]}, {"task":"ci-checks-rest", "systems":["windows-latest"], "timeout":10, "paths":["**"]}]'
   verdict:
-    if: always()
+    if: ${{ !github.event.repository.private && always() && github.event_name != 'push' }}
     needs: [ci]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       # A commit of birdtable/ci's main, which Dependabot moves on.
-      - uses: birdtable/ci/actions/verdict@c8493bcb74495357f34b48b5a1d465ade96298e0 # main
+      - uses: birdtable/ci/actions/verdict@df84abe081e3b1c606d3ba2d48bbdd831d1e598a # main
         with:
           needs: ${{ toJSON(needs) }}
           proof: true
+          own-ci: true
