@@ -146,6 +146,7 @@ func TestLinesRefusesABadLineAndNamesIt(t *testing.T) {
 		"a string for a list":                {`{"label":"a","tags":"secret"}`, load.ErrColumnType},
 		"a blob that is not base64":          {`{"label":"a","raw":"secret!"}`, load.ErrColumnType},
 		"a blob missing its padding":         {`{"label":"a","raw":"YQ"}`, load.ErrColumnType},
+		"a blob whose padding bits are set":  {`{"label":"a","raw":"YR=="}`, load.ErrColumnType},
 		"null in a json column not Nullable": {`{"label":"a","doc":null}`, load.ErrColumnType},
 		"a duplicate member":                 {`{"label":"a","label":"b"}`, jsonl.ErrDuplicateName},
 		"a blank line":                       {``, jsonl.ErrBlankLine},
