@@ -3,7 +3,7 @@ module github.com/birdtable/go-sql/load/duckdbtest
 go 1.27.4
 
 require (
-	github.com/birdtable/go-files v0.28.0
+	github.com/birdtable/go-files v0.28.1
 	github.com/birdtable/go-sql v0.0.0
 	github.com/duckdb/duckdb-go/v2 v2.20001.0
 )

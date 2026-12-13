@@ -5,7 +5,7 @@ go 1.27.4
 toolchain go1.27.5
 
 require (
-	github.com/birdtable/go-files v0.28.0
+	github.com/birdtable/go-files v0.28.1
 	modernc.org/sqlite v1.64.0
 )
 

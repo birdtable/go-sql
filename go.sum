@@ -1,5 +1,5 @@
-github.com/birdtable/go-files v0.28.0 h1:4jEoN2qYicItXBslg79bS2vHasQ653ssfLKw44Yk6LQ=
-github.com/birdtable/go-files v0.28.0/go.mod h1:AxFbIfcaHk7Q8v9/UVt/DPly74qUtg352PQ0Nbm9Qd8=
+github.com/birdtable/go-files v0.28.1 h1:1GoCNSf7EgcMee0ZncnQZiRDDvqQsO7wWD6REKPnLpM=
+github.com/birdtable/go-files v0.28.1/go.mod h1:AxFbIfcaHk7Q8v9/UVt/DPly74qUtg352PQ0Nbm9Qd8=
 github.com/birdtable/go-testkit v0.3.1 h1:ochpuiBPj29SIwpVeYqNWOfkxef0nlWREzKcgM3N6DU=
 github.com/birdtable/go-testkit v0.3.1/go.mod h1:4NZgsg8gJU/2MwyYv8MyJO9sh2j+rjGyPmcYfVS0Lz8=
 github.com/dustin/go-humanize v1.1.0 h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2xWg=
