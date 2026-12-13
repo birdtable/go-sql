@@ -2,6 +2,8 @@ module github.com/birdtable/go-sql
 
 go 1.27.4
 
+toolchain go1.27.5
+
 require modernc.org/sqlite v1.64.0
 
 require (
