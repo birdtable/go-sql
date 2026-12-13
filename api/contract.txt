@@ -12,7 +12,7 @@ ddl	TestRenderIsTheSameForTablesInAnyOrder	all	Render gives the same statements 
 ddl	TestRenderJSONWritesEachHelperForItsDialect	all	RenderJSON writes each helper as SQLite, PostgreSQL or DuckDB reads it, and refuses any other brace outside a literal or a comment.
 ddl	TestRenderRefusesWhatCannotBeMade	all	Render refuses a definition that a database could not make whole as written.
 ddl	TestRenderViewsMakesEachViewAgainInOrder	all	RenderViews makes each view again in the order given, replacing it in DuckDB and PostgreSQL and dropping it first in SQLite, with its helpers written for the dialect.
-ddl	TestRenderViewsRefusesWhatCannotBeMade	all	RenderViews refuses a misnamed or doubled view, an empty query or one closed by a semicolon, a comment with a NUL, and a helper it cannot write, and gives no statement then.
+ddl	TestRenderViewsRefusesWhatCannotBeMade	all	RenderViews refuses a misnamed or doubled view, an empty query, one closed by a semicolon or one whose last line holds a -- comment, a comment with a NUL, and a helper it cannot write, and gives no statement then.
 ddl	TestRenderWritesTheGoldens	all	The statements for a schema are the bytes of its golden files.
 ddl	TestSQLiteBuildsAJSONObjectInAView	all	In SQLite a view's jsonobject column reads back as the object of the row it was built from.
 ddl	TestSQLiteChecksForeignKeysAtCommit	all	In SQLite a foreign key is checked at commit, on a connection that turns foreign_keys on.

@@ -11,3 +11,15 @@ DO $$ BEGIN
   ASSERT (SELECT ms = 1234 FROM made_times), 'a time as its milliseconds';
   ASSERT (SELECT name = 'a' AND n = 7 AND flag = 0 AND gone IS NULL FROM made_keys), 'the keys';
 END $$;
+CREATE OR REPLACE VIEW named AS SELECT id, name FROM authors WHERE name <> '';
+COMMENT ON VIEW named IS E'Authors with a name, ''as given''.';
+CREATE OR REPLACE VIEW "order" AS SELECT count(*) AS n FROM named;
+CREATE OR REPLACE VIEW named AS SELECT id, name FROM authors WHERE name <> '';
+COMMENT ON VIEW named IS E'Authors with a name, ''as given''.';
+CREATE OR REPLACE VIEW "order" AS SELECT count(*) AS n FROM named;
+DO $$ BEGIN
+  ASSERT (SELECT obj_description('authors'::regclass, 'pg_class') = E'Who writes the books: one row a person, "a\\b" and ''c'' kept as written.'), 'the table comment';
+  ASSERT (SELECT col_description('authors'::regclass, attnum) = 'The name on the cover.' FROM pg_attribute WHERE attrelid = 'authors'::regclass AND attname = 'name'), 'the column comment';
+  ASSERT (SELECT obj_description('named'::regclass, 'pg_class') = 'Authors with a name, ''as given''.'), 'the view comment';
+  ASSERT (SELECT n = (SELECT count(*) FROM authors WHERE name <> '') FROM "order"), 'the view of a view';
+END $$;

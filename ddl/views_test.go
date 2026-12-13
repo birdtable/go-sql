@@ -99,6 +99,7 @@ func TestRenderViewsRefusesWhatCannotBeMade(t *testing.T) {
 		"view v is named twice":                   {{Name: "v", Query: "SELECT 1"}, {Name: "v", Query: "SELECT 2"}},
 		"view v: the query is empty":              {{Name: "v"}},
 		"view v: the query ends with a semicolon": {{Name: "v", Query: "SELECT 1;"}},
+		"view v: the query's last line holds --":  {{Name: "v", Query: "SELECT 1 -- why"}},
 		"view v: the comment is not UTF-8":        {{Name: "v", Query: "SELECT 1", Comment: "a\x00"}},
 		"view v: ddl:":                            {{Name: "v", Query: "SELECT {nope:x}"}},
 	} {

@@ -53,15 +53,22 @@ func validateChecks(t Table) error {
 }
 
 // queryForm is what is wrong with a check's or a view's query, nil when
-// nothing is: it says something, and it ends without a semicolon, which
-// would close the statement it is written into.
+// nothing is: it says something, it ends without a semicolon, which would
+// close the statement it is written into, and its last line holds no line
+// comment and it leaves no block comment open, either of which would hide
+// the semicolon written after it.
 func queryForm(query string) error {
 	trimmed := strings.TrimSpace(query)
+	last := trimmed[strings.LastIndexByte(trimmed, '\n')+1:]
 	switch {
 	case trimmed == "":
 		return errors.New("the query is empty")
 	case strings.HasSuffix(trimmed, ";"):
 		return errors.New("the query ends with a semicolon")
+	case strings.Contains(last, "--"):
+		return errors.New("the query's last line holds --, a line comment that would hide the closing semicolon")
+	case strings.LastIndex(trimmed, "/*") > strings.LastIndex(trimmed, "*/"):
+		return errors.New("the query leaves a /* comment open, which would hide the closing semicolon")
 	}
 	return nil
 }
