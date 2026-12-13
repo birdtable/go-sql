@@ -235,6 +235,39 @@ linters:
             - github.com/birdtable/go-sql/write$
             - github.com/birdtable/go-sql/migrate$
             - github.com/duckdb/duckdb-go/v2$
+        layers-load:
+          files: ["**/load/*.go", "!$test"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/birdtable/go-sql/ddl$
+            - github.com/birdtable/go-files/jsonl$
+        layers-load-tests:
+          files: ["**/load/*_test.go"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/birdtable/go-sql/ddl$
+            - github.com/birdtable/go-sql/load$
+            - github.com/birdtable/go-files/jsonl$
+            - modernc.org/sqlite$
+        layers-load/duckdbtest:
+          files: ["**/load/duckdbtest/*.go", "!$test"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/birdtable/go-sql/ddl$
+            - github.com/birdtable/go-sql/load$
+            - github.com/duckdb/duckdb-go/v2$
+        layers-load/duckdbtest-tests:
+          files: ["**/load/duckdbtest/*_test.go"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/birdtable/go-sql/ddl$
+            - github.com/birdtable/go-sql/load$
+            - github.com/birdtable/go-files/jsonl$
+            - github.com/duckdb/duckdb-go/v2$
         layers-no-row:
           files:
             - "$all"
@@ -243,6 +276,8 @@ linters:
             - "!**/ddl/duckdbtest/*.go"
             - "!**/migrate/*.go"
             - "!**/migrate/duckdbtest/*.go"
+            - "!**/load/*.go"
+            - "!**/load/duckdbtest/*.go"
           deny:
             - pkg: github.com/birdtable/go-sql$
               desc: "a package with no row in layers.yaml imports nothing of the module"
@@ -520,5 +555,10 @@ linters:
       # go.layout.3: migrate/duckdbtest is a test module of its own for the same reason, and its
       # replace to ../.. gives it this tree's migrate, write and ddl to test. Nothing imports it.
       - path: ^migrate/duckdbtest/go\.mod$
+        linters: [gomoddirectives]
+        text: "local replacement are not allowed: github\\.com/birdtable/go-sql$"
+      # go.layout.3: load/duckdbtest is a test module of its own for the same reason, and its replace
+      # to ../.. gives it this tree's load and ddl to test. Nothing imports it.
+      - path: ^load/duckdbtest/go\.mod$
         linters: [gomoddirectives]
         text: "local replacement are not allowed: github\\.com/birdtable/go-sql$"

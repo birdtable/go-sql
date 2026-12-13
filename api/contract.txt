@@ -23,7 +23,12 @@ ddl	TestSQLiteReadsStoredMillisecondsAsATime	all	In SQLite the time helper keeps
 ddl	TestSQLiteRefusesWhatAColumnForbids	all	SQLite refuses a value of another type than the column's, and one its CHECK forbids.
 ddl	TestSQLiteRunsTheStatementsAgainAndNumbersRows	all	The statements run again on a database that has them, and an identity is numbered by the database.
 ddl	TestSQLiteTakesEveryKeywordAsAName	all	A table, column or index may be named for any SQLite keyword.
-ddl	TestThePostgresViewRowsAreWhatRenderJSONWrites	all	The view rows run in PostgreSQL are the text RenderJSON writes for it.
+ddl	TestThePostgresViewRowsAreWhatRenderJSONWrites	all	The script run in PostgreSQL is the text RenderJSON and RenderViews write for it, the views made twice, with asserts that the table, column and view comments come back as declared.
+load	TestLinesRefusesABadLineAndNamesIt	all	A bad line fails the whole call as a *jsonl.LineError itself on its 1-based line, with nothing kept: a member naming no column or an Identity, a required column left out, null where it is not Nullable, a value whose kind its type does not take, jsonl's refusals and the database's, and no error says what the line holds.
+load	TestLinesRefusesATableRenderRefusesAndADialectItDoesNotKnow	all	A table Render refuses, no dialect and a dialect that embeds one of ddl's are refused before any line, with an error of no line.
+load	TestLinesStoresEachKindAsSQLiteKeepsIt	all	Each type's JSON kind is stored as SQLite keeps it, null as NULL, a column left out takes its Default or NULL, a time and a length of time to the millisecond, and a json value as the bytes jsonl gives.
+load	TestLinesTakesALineThatNamesNoColumn	all	An empty input inserts nothing, and a line that names no column is a row of every Default.
+load	TestLinesWritesEachDialectsStatement	all	PostgreSQL is given numbered placeholders and DuckDB a cast where it has the type, each with the arguments its columns take.
 migrate	TestAFailedStepLeavesTheVersionAndTablesAsTheyWere	all	A step that fails leaves the version where it was and the tables as they were.
 migrate	TestRunGivesAFreshDatabaseEveryStep	all	A fresh database is given every step.
 migrate	TestRunMakesOnlyTheStepsPastTheDatabasesVersion	all	A database at version k is given the steps after k and no other.

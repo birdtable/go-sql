@@ -1,0 +1,3 @@
+kind: Added
+body: 'Package `load`: `Lines` inserts each JSON line of a file as one row of a table `ddl` declares, through `database/sql` in a transaction the caller owns, and in SQLite, PostgreSQL and DuckDB stores each value as `ddl` makes its column. A bad line fails the whole call as a `*jsonl.LineError` from go-files on its line, its `Err` one of jsonl''s sentinels, `ErrUnknownColumn`, `ErrMissingColumn` or `ErrColumnType`, or the database''s error. The module now requires github.com/birdtable/go-files.'
+time: 2026-12-14T00:00:00.000000+00:00
