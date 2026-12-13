@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +26,9 @@ var (
 	ErrNotOneSelect = errors.New("query: the query is not exactly one SELECT")
 	// ErrTooManyRows is a query whose answer has more rows than Limits.Rows.
 	ErrTooManyRows = errors.New("query: the answer has more rows than the cap")
+	// ErrTooManyBytes is a query whose answer has more bytes than
+	// Limits.Bytes, as the runner counts them.
+	ErrTooManyBytes = errors.New("query: the answer has more bytes than the cap")
 	// ErrLockdown is a database whose settings did not read back as the
 	// runner set them.
 	ErrLockdown = errors.New("query: the database's settings are not locked down")
@@ -32,10 +36,20 @@ var (
 	ErrClosed = errors.New("query: the runner is closed")
 )
 
-// Limits bound what one query may take. Each field must be more than zero.
+// DefaultBytes is Limits.Bytes where it is zero: 64 MiB.
+const DefaultBytes = 64 << 20
+
+// Limits bound what one query may take. Each field but Bytes must be more
+// than zero.
 type Limits struct {
 	// Rows is the most rows an answer holds. A query with more is refused.
 	Rows int
+	// Bytes is the most bytes an answer holds, counted as each row is
+	// scanned: the length of each text, blob or JSON value, and 8 for each
+	// value of fixed size, a list's or a map's counted value by value. A
+	// query with more is refused at the row that passes it. Zero is
+	// DefaultBytes, and less than zero is refused.
+	Bytes int64
 	// Timeout is the longest a query runs, its rows read included.
 	Timeout time.Duration
 	// Memory is DuckDB's memory_limit, in bytes.
@@ -66,6 +80,12 @@ type Runner struct {
 // under: duckdb-go registers itself as it.
 const driverName = "duckdb"
 
+// openSettings are the settings DuckDB holds while it opens the file, before
+// any SET: read only, and no extension loaded, installed or unsigned, so the
+// file's own first bytes cannot bring one in.
+const openSettings = "access_mode=READ_ONLY&autoload_known_extensions=false&autoinstall_known_extensions=false" +
+	"&allow_unsigned_extensions=false&enable_external_access=false"
+
 // A setting is one line of the lockdown: the SET that makes it, and the
 // value duckdb_settings() reads back for name, or "" for a setting DuckDB
 // reads back empty whatever it holds.
@@ -95,15 +115,20 @@ func lockdown() []setting {
 // or DuckDB reads as more than a name: '?', '#', '%', a quote, a backquote,
 // ';', a control character, invalid UTF-8, or a ':' other than a drive
 // letter's. That last keeps out ":memory:" and every "scheme:" DuckDB would
-// load an extension for when it opens the database.
+// load an extension for when it opens the database. A path that starts with
+// two separators, of either slash, is refused too: on Windows it names a
+// network share or a device.
 func Open(ctx context.Context, path string, limits Limits) (*Runner, error) {
-	if limits.Rows <= 0 || limits.Timeout <= 0 || limits.Memory <= 0 || limits.Threads <= 0 {
+	if limits.Rows <= 0 || limits.Timeout <= 0 || limits.Memory <= 0 || limits.Threads <= 0 || limits.Bytes < 0 {
 		return nil, ErrLimits
+	}
+	if limits.Bytes == 0 {
+		limits.Bytes = DefaultBytes
 	}
 	if err := checkName(path); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open(driverName, path+"?access_mode=READ_ONLY")
+	db, err := sql.Open(driverName, path+"?"+openSettings)
 	if err != nil {
 		return nil, fmt.Errorf("query: open %q: %w", path, err)
 	}
@@ -145,9 +170,10 @@ func (r *Runner) lockDown(ctx context.Context) error {
 // holds it, and refuses with ErrLockdown one that is not as set.
 func (r *Runner) checkLockdown(ctx context.Context) error {
 	want := map[string]string{
-		"access_mode":        "read_only",
-		"lock_configuration": "true",
-		"threads":            strconv.Itoa(r.limits.Threads),
+		"access_mode":               "read_only",
+		"allow_unsigned_extensions": "false",
+		"lock_configuration":        "true",
+		"threads":                   strconv.Itoa(r.limits.Threads),
 	}
 	for _, s := range lockdown() {
 		if s.want != "" {
@@ -184,9 +210,14 @@ func (r *Runner) checkLockdown(ctx context.Context) error {
 // Run answers query, which must be exactly one SELECT, with args as its
 // bound values: nothing of args is ever written into the query's text. The
 // query is refused with ErrNotOneSelect before it runs when DuckDB does not
-// parse it as one SELECT, with ErrTooManyRows when its answer passes
-// Limits.Rows, and with context.DeadlineExceeded when it runs past
-// Limits.Timeout.
+// parse it as one SELECT, with context.DeadlineExceeded when it runs past
+// Limits.Timeout, and with ErrTooManyRows or ErrTooManyBytes when its answer
+// passes Limits.Rows or Limits.Bytes.
+//
+// DuckDB makes the whole answer, under Limits.Memory, before Run reads a
+// row: memory_limit bounds the engine, and Rows and Bytes bound only the
+// copy Run makes in Go. An answer too big for DuckDB fails with DuckDB's
+// memory error or the time limit, not with ErrTooManyRows.
 func (r *Runner) Run(ctx context.Context, query string, args ...any) (Answer, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -208,6 +239,7 @@ func (r *Runner) Run(ctx context.Context, query string, args ...any) (Answer, er
 		return Answer{}, fmt.Errorf("query: %w", err)
 	}
 	a := Answer{Columns: cols}
+	var n int64
 	for rows.Next() {
 		if len(a.Rows) == r.limits.Rows {
 			return Answer{}, ErrTooManyRows
@@ -220,6 +252,12 @@ func (r *Runner) Run(ctx context.Context, query string, args ...any) (Answer, er
 		if err := rows.Scan(ptrs...); err != nil {
 			return Answer{}, fmt.Errorf("query: %w", err)
 		}
+		for _, v := range row {
+			n += size(v)
+		}
+		if n > r.limits.Bytes {
+			return Answer{}, ErrTooManyBytes
+		}
 		a.Rows = append(a.Rows, row)
 	}
 	if err := rows.Err(); err != nil {
@@ -229,6 +267,43 @@ func (r *Runner) Run(ctx context.Context, query string, args ...any) (Answer, er
 		return Answer{}, fmt.Errorf("query: %w", err)
 	}
 	return a, nil
+}
+
+// size is the bytes Limits.Bytes counts for v, one value as database/sql
+// scans it into an any: the length of a string or a []byte, the sum of its
+// elements or entries for a list, an array or a map, nothing for NULL, and
+// 8 for any other value.
+func size(v any) int64 {
+	switch v := v.(type) {
+	case nil:
+		return 0
+	case string:
+		return int64(len(v))
+	case []byte:
+		return int64(len(v))
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.String:
+		return int64(rv.Len())
+	case reflect.Slice, reflect.Array:
+		if rv.Type().Elem().Kind() == reflect.Uint8 {
+			return int64(rv.Len())
+		}
+		var n int64
+		for i := range rv.Len() {
+			n += size(rv.Index(i).Interface())
+		}
+		return n
+	case reflect.Map:
+		var n int64
+		for it := rv.MapRange(); it.Next(); {
+			n += size(it.Key().Interface()) + size(it.Value().Interface())
+		}
+		return n
+	default:
+		return 8
+	}
 }
 
 // oneSelect asks DuckDB's own parser, through json_serialize_sql with the
@@ -282,6 +357,9 @@ func checkName(path string) error {
 	if path == "" || !utf8.ValidString(path) {
 		return ErrName
 	}
+	if len(path) >= 2 && isSeparator(path[0]) && isSeparator(path[1]) {
+		return fmt.Errorf("%w: it starts with two separators, a share's or a device's", ErrName)
+	}
 	for i, c := range path {
 		switch {
 		case c < 0x20 || c == 0x7f:
@@ -296,3 +374,5 @@ func checkName(path string) error {
 }
 
 func isLetter(b byte) bool { return 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z' }
+
+func isSeparator(b byte) bool { return b == '/' || b == '\\' }

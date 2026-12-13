@@ -36,7 +36,7 @@ jobs:
       api: false
       gragas: 'off'
       draft: full
-      leg-script: '{"macos-latest": ".github/duckdb.sh"}'
+      leg-script: '{"macos-latest": ".github/duckdb.sh", "windows-latest": ".github/duckdb-windows.sh"}'
       macos: always
       build-targets: '["darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64", "windows/amd64", "windows/arm64"]'
       vuln-goos: '["darwin", "linux", "windows"]'

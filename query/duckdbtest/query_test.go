@@ -117,6 +117,7 @@ func TestOpenLeavesEverySettingLockedDown(t *testing.T) {
 		"autoload_known_extensions":    "false",
 		"autoinstall_known_extensions": "false",
 		"allow_community_extensions":   "false",
+		"allow_unsigned_extensions":    "false",
 		"threads":                      "1",
 		"lock_configuration":           "true",
 	} {

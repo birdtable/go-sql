@@ -28,12 +28,18 @@ func TestOpenRefusesAHostileName(t *testing.T) {
 		"md:db",
 		"s3://bucket/a.db",
 		"dir/c:a.db",
+		`\\host\share\a.db`,
+		"//host/share/a.db",
+		`\/host/share/a.db`,
+		`/\host\share\a.db`,
+		`\\.\pipe\a`,
+		`\\?\C:\a.db`,
 	} {
 		if _, err := Open(t.Context(), path, limits); !errors.Is(err, ErrName) {
 			t.Errorf("Open(%q) = %v, want ErrName", path, err)
 		}
 	}
-	for _, path := range []string{"a.db", "dir/a b.db", `C:\dir\a.db`, "c:a.db", "ä.db"} {
+	for _, path := range []string{"a.db", "dir/a b.db", `C:\dir\a.db`, "c:a.db", "ä.db", "/abs/a.db", `\dir\a.db`} {
 		if err := checkName(path); err != nil {
 			t.Errorf("checkName(%q) = %v, want nil", path, err)
 		}
@@ -50,11 +56,38 @@ func TestOpenRefusesALimitOfZeroOrLess(t *testing.T) {
 		"timeout": func(l *Limits) { l.Timeout = -1 },
 		"memory":  func(l *Limits) { l.Memory = 0 },
 		"threads": func(l *Limits) { l.Threads = -1 },
+		"bytes":   func(l *Limits) { l.Bytes = -1 },
 	} {
 		l := ok
 		change(&l)
 		if _, err := Open(t.Context(), "a.db", l); !errors.Is(err, ErrLimits) {
 			t.Errorf("%s: Open = %v, want ErrLimits", name, err)
+		}
+	}
+}
+
+// What it costs when this fails: a list, a map or a long text in an answer
+// counts for less than it holds, so Limits.Bytes lets more reach Go.
+func TestSizeCountsEveryValueAnAnswerHolds(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		v    any
+		want int64
+	}{
+		{nil, 0},
+		{"abc", 3},
+		{[]byte{1, 2}, 2},
+		{[16]byte{}, 16},
+		{int64(7), 8},
+		{true, 8},
+		{time.Time{}, 8},
+		{[]any{"ab", int64(1), nil}, 10},
+		{[]any{[]any{"abcd"}}, 4},
+		{map[string]any{"k": "vv"}, 3},
+		{map[any]any{int64(1): []any{"xyz"}}, 11},
+	} {
+		if got := size(c.v); got != c.want {
+			t.Errorf("size(%#v) = %d, want %d", c.v, got, c.want)
 		}
 	}
 }

@@ -5,7 +5,9 @@
 // "duckdb", with a blank import.
 //
 // DuckDB's own settings do the lockdown. [Open] opens the file with
-// access_mode READ_ONLY, then sets, in this order, enable_external_access
+// access_mode READ_ONLY, extension autoload, autoinstall and unsigned
+// extensions off and enable_external_access off already in force, so the
+// file's first bytes load nothing, then sets, in this order, enable_external_access
 // off, LocalFileSystem disabled, extension autoload, autoinstall and
 // community extensions off, memory_limit and threads from [Limits], and
 // lock_configuration on last. It reads them back as DuckDB holds them and
@@ -32,12 +34,14 @@
 // disabled LocalFileSystem refuses it. A DuckDB with httpfs built in relies
 // on enable_external_access alone.
 //
-// Nothing bounds the bytes of an answer: Limits.Rows bounds its rows and
-// Limits.Memory DuckDB's own memory, but a row's values are copied into the
-// program's memory whole. A program that runs a query it did not write
-// bounds the memory of the process it runs in.
+// DuckDB makes the whole answer under Limits.Memory before a row is read:
+// memory_limit bounds the engine, and Limits.Rows and Limits.Bytes bound
+// the copy that reaches Go.
 //
-// DuckDB keeps one database per file in a process. A file the program
-// already has open with other settings, to write to it for one, is refused
-// by DuckDB at Open.
+// DuckDB keeps one database per file in a process, so a program holds one
+// Runner a file. A second Open of a file while a Runner on it lives fails,
+// since the first locked its configuration. A file the program already has
+// open with other settings, to write to it for one, is refused by DuckDB at
+// Open. A handle of the program's own on the file with the Runner's settings
+// is the same database, and is locked down with it.
 package query
