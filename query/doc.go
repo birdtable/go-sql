@@ -17,8 +17,10 @@
 // holds after. The package adds only what DuckDB has no setting for: a
 // one-statement check, a refusal by name of the functions that take SQL as
 // text, log or checkpoint, the time limit and the row and byte caps. The file
-// is as untrusted as a query: Open refuses one whose own views or macros call
-// a refused function, and the lockdown holds as the second line under both.
+// is as untrusted as a query: Open refuses one whose own views, macros or
+// generated columns call a refused function, and the lockdown holds as the
+// second line under both. The check reads what a DuckDB wrote; against a
+// file made by hand, the lockdown is the line.
 //
 // It promises, where duckdb-go builds (Linux, macOS and Windows on amd64,
 // Linux and macOS on arm64):

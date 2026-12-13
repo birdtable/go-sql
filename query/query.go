@@ -145,9 +145,10 @@ func Open(ctx context.Context, path string, limits Limits) (*Runner, error) {
 	return r, nil
 }
 
-// checkDefinitions refuses, with ErrNotOneSelect, a file whose own views or
-// macros call a function the runner refuses by name: the file is as
-// untrusted as a query, and a SELECT of a view runs the view's query. A view
+// checkDefinitions refuses, with ErrNotOneSelect, a file whose own views,
+// macros or generated columns call a function the runner refuses by name:
+// the file is as untrusted as a query, and a SELECT of a view runs the
+// view's query, as one of a generated column runs its expression. A view
 // is stored as its CREATE statement, so each text after an AS in it that
 // parses is walked, the view's query among them, and a definition none of
 // whose texts parses is refused. The check runs under Limits.Timeout.
@@ -166,11 +167,14 @@ func (r *Runner) checkDefinitions(ctx context.Context) error {
 	return nil
 }
 
-// definitions is the text of every view and macro the file holds.
+// definitions is the text of every view, macro and generated column the
+// file holds.
 func (r *Runner) definitions(ctx context.Context) (defs []string, err error) {
 	rows, err := r.conn.QueryContext(ctx, `SELECT sql FROM duckdb_views() WHERE NOT internal
 		UNION ALL SELECT macro_definition FROM duckdb_functions()
-		WHERE NOT internal AND function_type IN ('macro', 'table_macro')`)
+		WHERE NOT internal AND function_type IN ('macro', 'table_macro')
+		UNION ALL SELECT generation_expression FROM duckdb_columns()
+		WHERE NOT internal AND is_generated`)
 	if err != nil {
 		return nil, err
 	}
@@ -186,17 +190,15 @@ func (r *Runner) definitions(ctx context.Context) (defs []string, err error) {
 }
 
 // checkDefinition walks every text of def that DuckDB parses: def, def as
-// a SELECT's expression, and what follows each AS in it.
+// a SELECT's expression, and what follows each AS in it. An AS is found in
+// def's own bytes, in ASCII, so a letter whose upper case is of another
+// length moves no cut.
 func (r *Runner) checkDefinition(ctx context.Context, def string) error {
 	texts := []string{def, "SELECT " + def}
-	upper := strings.ToUpper(def)
-	for i := strings.Index(upper, "AS"); i >= 0; {
-		texts = append(texts, def[i+2:])
-		j := strings.Index(upper[i+2:], "AS")
-		if j < 0 {
-			break
+	for i := 0; i+1 < len(def); i++ {
+		if def[i]|0x20 == 'a' && def[i+1]|0x20 == 's' {
+			texts = append(texts, def[i+2:])
 		}
-		i += 2 + j
 	}
 	parsed := false
 	for _, text := range texts {

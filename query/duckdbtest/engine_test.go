@@ -210,8 +210,8 @@ func TestWithoutTheSettingsASQLiteFileReachesForTheExtension(t *testing.T) {
 	}
 }
 
-// legacyFile is a file whose first bytes are SQLite's, at a path that does
-// not hold the word.
+// legacyFile is a file whose first bytes are SQLite's. Its name does not
+// hold the word, and the row above asserts DuckDB's text, not the path.
 func legacyFile(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "legacy.db")
@@ -241,12 +241,13 @@ func stored(t *testing.T, stmts ...string) string {
 	return path
 }
 
-// What it costs when this fails: a view or a macro stored in the file runs
-// SQL given as text, logs or checkpoints when a SELECT names it, past the
-// refusal by name that reads only the query.
-func TestOpenRefusesAFileWhoseViewsOrMacrosCallARefusedFunction(t *testing.T) {
+// What it costs when this fails: a view, a macro or a generated column
+// stored in the file runs SQL given as text, logs or checkpoints when a
+// SELECT names it, past the refusal by name that reads only the query.
+func TestOpenRefusesAFileWhoseStoredDefinitionsCallARefusedFunction(t *testing.T) {
 	t.Parallel()
-	for name, stmts := range map[string][]string{
+	refusedBody := ` AS SELECT * FROM query('SELECT 1') UNION ALL SELECT 2`
+	files := map[string][]string{
 		"view of query":   {`CREATE VIEW vq AS SELECT * FROM query('SELECT 42 AS x')`},
 		"table macro":     {`CREATE MACRO lg() AS TABLE SELECT * FROM enable_logging()`},
 		"view checkpoint": {`CREATE VIEW vck AS SELECT * FROM checkpoint()`},
@@ -256,7 +257,18 @@ func TestOpenRefusesAFileWhoseViewsOrMacrosCallARefusedFunction(t *testing.T) {
 		},
 		"scalar macro":           {`CREATE MACRO m() AS (SELECT count(*) FROM query('SELECT 1'))`},
 		"name that hides the AS": {`CREATE VIEW "x AS SELECT 1 --" AS SELECT * FROM query('SELECT 1')`},
-	} {
+		"name that hides the AS before dotless i letters": {
+			`CREATE VIEW "AS SELECT 1 --ıı" AS SELECT * FROM query('SELECT 42 AS x')`,
+		},
+		"generated column of json_serialize_plan": {
+			`CREATE TABLE g (a INTEGER, b VARCHAR AS (json_serialize_plan('SELECT 1')))`,
+		},
+		"generated column of write_log": {`CREATE TABLE g (a INTEGER, b VARCHAR AS (write_log('x')))`},
+	}
+	for _, letter := range letters() {
+		files["view named with "+letter] = []string{`CREATE VIEW "` + strings.Repeat(letter, 20) + `"` + refusedBody}
+	}
+	for name, stmts := range files {
 		if r, err := query.Open(t.Context(), stored(t, stmts...), limits()); !errors.Is(err, query.ErrNotOneSelect) {
 			t.Errorf("%s: Open = %v, want ErrNotOneSelect", name, err)
 			if err == nil {
@@ -266,11 +278,28 @@ func TestOpenRefusesAFileWhoseViewsOrMacrosCallARefusedFunction(t *testing.T) {
 			}
 		}
 	}
-	r := open(t, stored(t, `CREATE VIEW ok AS SELECT 1 AS x`, `CREATE MACRO add1(a) AS a + 1`), limits())
-	if got := one(t, r, `SELECT add1(x) FROM ok`); fmt.Sprint(got) != "2" {
-		t.Errorf("a file of a plain view and macro answers %v, want 2", got)
+	r := open(t, stored(t, `CREATE VIEW ok AS SELECT 1 AS x`, `CREATE MACRO add1(a) AS a + 1`,
+		`CREATE TABLE g (a INTEGER, b INTEGER AS (a + 1))`, `INSERT INTO g (a) VALUES (1)`), limits())
+	if got := one(t, r, `SELECT add1(x) + b FROM ok, g`); fmt.Sprint(got) != "4" {
+		t.Errorf("a file of a plain view, macro and generated column answers %v, want 4", got)
+	}
+	for _, letter := range letters() {
+		name := strings.Repeat(letter, 20)
+		r := open(t, stored(t, `CREATE VIEW "`+name+`" AS SELECT 1 AS x`), limits())
+		if got := one(t, r, `SELECT x FROM "`+name+`"`); fmt.Sprint(got) != "1" {
+			t.Errorf("a file of a plain view named with %s answers %v, want 1", letter, got)
+		}
+	}
+	text := strings.Repeat("ɐ", 50)
+	r = open(t, stored(t, `CREATE VIEW v AS SELECT '`+text+`' AS x`), limits())
+	if got := one(t, r, `SELECT x FROM v`); got != text {
+		t.Errorf("a file of a plain view of 50 turned a letters answers %v, want them", got)
 	}
 }
+
+// letters change their length in bytes when Go upper-cases them: the
+// dotless i and the long s to one byte, the turned a to three.
+func letters() []string { return []string{"ı", "ſ", "ɐ"} }
 
 // What it costs when this fails: a second Runner on a file answers while
 // the first lives, so two runners share one database and its lockdown.
