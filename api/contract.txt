@@ -24,6 +24,15 @@ migrate	TestRunMakesOnlyTheStepsPastTheDatabasesVersion	all	A database at versio
 migrate	TestRunRefusesANewerDatabase	all	A database at a version past the last step is refused with ErrNewer, unchanged.
 migrate	TestRunRefusesStepsOutOfOrderBeforeAnythingRuns	all	Steps whose versions do not run 1, 2, 3 are refused before anything is run.
 migrate	TestRunningTwiceChangesNothing	all	Run given the same steps again changes nothing.
+query	TestOnlyOneParsedStatementIsOneSelect	all	A query is run only where DuckDB's parse of it is exactly one SELECT statement and no error.
+query	TestOpenRefusesAHostileName	all	Open refuses with ErrName, before anything opens, a path that holds '?', '#', '%', a quote, a backquote, ';', a control character, invalid UTF-8 or a ':' that is no drive letter's.
+query	TestOpenRefusesALimitOfZeroOrLess	all	Open refuses with ErrLimits a Limits with any field of zero or less, before anything opens.
+query/duckdbtest	TestEachRefusalChangesNothing	all	A write, a file read or write, a network read, an extension load, a settings change, an attach and a second statement are each refused, and the database file is unchanged.
+query/duckdbtest	TestOpenLeavesEverySettingLockedDown	all	After Open the database is read only, reaches no file, network or extension, and has its configuration locked.
+query/duckdbtest	TestOpenRefusesAMissingFileAndMakesNone	all	Open of a path with no database is refused and makes no file.
+query/duckdbtest	TestRunRefusesAQueryPastTheTimeLimit	all	A query past Limits.Timeout is refused with context.DeadlineExceeded, and the runner answers the next query.
+query/duckdbtest	TestRunRefusesAnAnswerPastTheRowCap	all	An answer of more rows than Limits.Rows is refused with ErrTooManyRows, and one of Limits.Rows rows is given whole.
+query/duckdbtest	TestRunTakesValuesOnlyAsBoundValues	all	A value handed to Run is bound, never written into the query, so quotes, semicolons and newlines in it change nothing the query does.
 write	TestATransactionHoldsAtMostMaxBatchWrites	all	A transaction holds at most Options.MaxBatch writes.
 write	TestAWriteThatFailsFailsAlone	all	A failed batch is rolled back and each of its writes is retried alone, so a write that fails fails alone, leaves nothing behind, and the others land.
 write	TestAWriteWhoseCallerGaveUpIsNotMade	all	A write whose context has ended before Do is not made, and Do answers the context's error.

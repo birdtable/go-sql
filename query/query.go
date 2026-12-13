@@ -1,0 +1,291 @@
+package query
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+)
+
+var (
+	// ErrName is a database path the runner does not open: one that could
+	// carry settings of its own into the driver's DSN or name a database
+	// that is not a local file.
+	ErrName = errors.New("query: the database path is not a plain file name")
+	// ErrLimits is a Limits with a field of zero or less.
+	ErrLimits = errors.New("query: every limit must be more than zero")
+	// ErrNotOneSelect is a query that DuckDB does not parse as exactly one
+	// SELECT statement.
+	ErrNotOneSelect = errors.New("query: the query is not exactly one SELECT")
+	// ErrTooManyRows is a query whose answer has more rows than Limits.Rows.
+	ErrTooManyRows = errors.New("query: the answer has more rows than the cap")
+	// ErrLockdown is a database whose settings did not read back as the
+	// runner set them.
+	ErrLockdown = errors.New("query: the database's settings are not locked down")
+	// ErrClosed is a query handed to a Runner after its Close.
+	ErrClosed = errors.New("query: the runner is closed")
+)
+
+// Limits bound what one query may take. Each field must be more than zero.
+type Limits struct {
+	// Rows is the most rows an answer holds. A query with more is refused.
+	Rows int
+	// Timeout is the longest a query runs, its rows read included.
+	Timeout time.Duration
+	// Memory is DuckDB's memory_limit, in bytes.
+	Memory int64
+	// Threads is DuckDB's threads.
+	Threads int
+}
+
+// An Answer is the rows of one query, each value as database/sql scans it
+// into an any.
+type Answer struct {
+	Columns []string
+	Rows    [][]any
+}
+
+// A Runner answers one SELECT at a time from a DuckDB database opened read
+// only and locked down. It is safe for use by many goroutines, which it
+// takes one at a time.
+type Runner struct {
+	db     *sql.DB
+	conn   *sql.Conn
+	limits Limits
+	mu     sync.Mutex
+	closed bool
+}
+
+// driverName is the database/sql name the program registers DuckDB's driver
+// under: duckdb-go registers itself as it.
+const driverName = "duckdb"
+
+// lockdown is the settings Open makes, in the order it makes them, after the
+// database is opened read only. The memory and thread limits go between the
+// last two lines, and lock_configuration is always last. want is the value
+// duckdb_settings() reads back, or "" for a setting DuckDB reads back empty
+// whatever it holds: disabled_filesystems does, so its refusal is held by a
+// test of what it refuses, not by checkLockdown.
+var lockdown = []struct{ name, set, want string }{
+	{"enable_external_access", "SET enable_external_access = false", "false"},
+	{"disabled_filesystems", "SET disabled_filesystems = 'LocalFileSystem'", ""},
+	{"autoload_known_extensions", "SET autoload_known_extensions = false", "false"},
+	{"autoinstall_known_extensions", "SET autoinstall_known_extensions = false", "false"},
+	{"allow_community_extensions", "SET allow_community_extensions = false", "false"},
+}
+
+// Open opens the DuckDB database file at path read only, through the driver
+// the program has registered as "duckdb", and locks it down: no file,
+// network or extension is reached, and no setting changes after Open. A
+// path that does not exist is refused, and no file is made.
+//
+// The path is refused with ErrName where it holds a byte the driver's DSN
+// or DuckDB reads as more than a name: '?', '#', '%', a quote, a backquote,
+// ';', a control character, invalid UTF-8, or a ':' other than a drive
+// letter's. That last keeps out ":memory:" and every "scheme:" DuckDB would
+// load an extension for when it opens the database.
+func Open(ctx context.Context, path string, limits Limits) (*Runner, error) {
+	if limits.Rows <= 0 || limits.Timeout <= 0 || limits.Memory <= 0 || limits.Threads <= 0 {
+		return nil, ErrLimits
+	}
+	if err := checkName(path); err != nil {
+		return nil, err
+	}
+	db, err := sql.Open(driverName, path+"?access_mode=READ_ONLY")
+	if err != nil {
+		return nil, fmt.Errorf("query: open %q: %w", path, err)
+	}
+	db.SetMaxOpenConns(1)
+	r := &Runner{db: db, limits: limits}
+	if err := r.lockDown(ctx); err != nil {
+		return nil, errors.Join(err, r.Close())
+	}
+	return r, nil
+}
+
+// lockDown takes the Runner's one connection and makes the lockdown
+// settings on it, then reads them back.
+func (r *Runner) lockDown(ctx context.Context) error {
+	conn, err := r.db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("query: open: %w", err)
+	}
+	r.conn = conn
+	sets := make([]string, 0, len(lockdown)+3)
+	for _, s := range lockdown {
+		sets = append(sets, s.set)
+	}
+	sets = append(sets,
+		"SET memory_limit = '"+strconv.FormatInt(r.limits.Memory, 10)+"B'",
+		"SET threads = "+strconv.Itoa(r.limits.Threads),
+		"SET lock_configuration = true",
+	)
+	for _, s := range sets {
+		if _, err := conn.ExecContext(ctx, s); err != nil {
+			return fmt.Errorf("query: %s: %w", s, err)
+		}
+	}
+	return r.checkLockdown(ctx)
+}
+
+// checkLockdown reads back each setting the runner relies on, as DuckDB
+// holds it, and refuses with ErrLockdown one that is not as set.
+func (r *Runner) checkLockdown(ctx context.Context) error {
+	want := map[string]string{
+		"access_mode":        "read_only",
+		"lock_configuration": "true",
+		"threads":            strconv.Itoa(r.limits.Threads),
+	}
+	for _, s := range lockdown {
+		if s.want != "" {
+			want[s.name] = strings.ToLower(s.want)
+		}
+	}
+	rows, err := r.conn.QueryContext(ctx, `SELECT name, value FROM duckdb_settings()`)
+	if err != nil {
+		return fmt.Errorf("query: read the settings: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // go.errors.1: rows.Err below reports what reading them met
+	got := make(map[string]string, len(want))
+	for rows.Next() {
+		var name string
+		var value sql.NullString
+		if err := rows.Scan(&name, &value); err != nil {
+			return fmt.Errorf("query: read the settings: %w", err)
+		}
+		if _, ok := want[name]; ok {
+			got[name] = strings.ToLower(value.String)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("query: read the settings: %w", err)
+	}
+	for name, v := range want {
+		if got[name] != v {
+			return fmt.Errorf("%w: %s is %q, want %q", ErrLockdown, name, got[name], v)
+		}
+	}
+	return nil
+}
+
+// Run answers query, which must be exactly one SELECT, with args as its
+// bound values: nothing of args is ever written into the query's text. The
+// query is refused with ErrNotOneSelect before it runs when DuckDB does not
+// parse it as one SELECT, with ErrTooManyRows when its answer passes
+// Limits.Rows, and with context.DeadlineExceeded when it runs past
+// Limits.Timeout.
+func (r *Runner) Run(ctx context.Context, query string, args ...any) (Answer, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return Answer{}, ErrClosed
+	}
+	ctx, cancel := context.WithTimeout(ctx, r.limits.Timeout)
+	defer cancel()
+	if err := r.oneSelect(ctx, query); err != nil {
+		return Answer{}, err
+	}
+	rows, err := r.conn.QueryContext(ctx, query, args...)
+	if err != nil {
+		return Answer{}, fmt.Errorf("query: %w", errors.Join(err, ctx.Err()))
+	}
+	defer rows.Close() //nolint:errcheck // go.errors.1: rows.Err below reports what reading them met
+	cols, err := rows.Columns()
+	if err != nil {
+		return Answer{}, fmt.Errorf("query: %w", err)
+	}
+	a := Answer{Columns: cols}
+	for rows.Next() {
+		if len(a.Rows) == r.limits.Rows {
+			return Answer{}, ErrTooManyRows
+		}
+		row := make([]any, len(cols))
+		ptrs := make([]any, len(cols))
+		for i := range row {
+			ptrs[i] = &row[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			return Answer{}, fmt.Errorf("query: %w", err)
+		}
+		a.Rows = append(a.Rows, row)
+	}
+	if err := rows.Err(); err != nil {
+		return Answer{}, fmt.Errorf("query: %w", errors.Join(err, ctx.Err()))
+	}
+	if err := ctx.Err(); err != nil {
+		return Answer{}, fmt.Errorf("query: %w", err)
+	}
+	return a, nil
+}
+
+// oneSelect asks DuckDB's own parser, through json_serialize_sql with the
+// query as a bound value, whether query is one SELECT: it serializes only
+// SELECT statements, and every statement of the text.
+func (r *Runner) oneSelect(ctx context.Context, query string) error {
+	var out string
+	if err := r.conn.QueryRowContext(ctx, `SELECT json_serialize_sql(?)::VARCHAR`, query).Scan(&out); err != nil {
+		return fmt.Errorf("query: parse: %w", err)
+	}
+	return parsedOneSelect(out)
+}
+
+// parsedOneSelect reads json_serialize_sql's answer: one statement and no
+// error, or ErrNotOneSelect.
+func parsedOneSelect(out string) error {
+	var parsed struct {
+		Error      *bool             `json:"error"`
+		Statements []json.RawMessage `json:"statements"`
+	}
+	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
+		return fmt.Errorf("%w: the parse is not JSON: %w", ErrNotOneSelect, err)
+	}
+	if parsed.Error == nil || *parsed.Error {
+		return ErrNotOneSelect
+	}
+	if len(parsed.Statements) != 1 {
+		return fmt.Errorf("%w: it holds %d statements", ErrNotOneSelect, len(parsed.Statements))
+	}
+	return nil
+}
+
+// Close closes the database. A Run after it is refused with ErrClosed.
+func (r *Runner) Close() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return nil
+	}
+	r.closed = true
+	var errConn error
+	if r.conn != nil {
+		errConn = r.conn.Close()
+	}
+	return errors.Join(errConn, r.db.Close())
+}
+
+// checkName refuses with ErrName a path that is more than a plain file name
+// to the driver's DSN or to DuckDB.
+func checkName(path string) error {
+	if path == "" || !utf8.ValidString(path) {
+		return ErrName
+	}
+	for i, c := range path {
+		switch {
+		case c < 0x20 || c == 0x7f:
+			return fmt.Errorf("%w: it holds a control character", ErrName)
+		case strings.ContainsRune("?#%'\"`;", c):
+			return fmt.Errorf("%w: it holds %q", ErrName, c)
+		case c == ':' && !(i == 1 && isLetter(path[0])):
+			return fmt.Errorf("%w: it holds a ':' that is no drive letter's", ErrName)
+		}
+	}
+	return nil
+}
+
+func isLetter(b byte) bool { return 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z' }
