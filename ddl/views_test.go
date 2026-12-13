@@ -85,7 +85,7 @@ func TestRenderViewsMakesEachViewAgainInOrder(t *testing.T) {
 		}
 	}
 	helper, err := ddl.RenderViews(ddl.DuckDB, []ddl.View{{Name: "v", Query: `SELECT {json:doc:k} AS k FROM t`}})
-	if err != nil || len(helper) != 1 || !strings.Contains(helper[0], "json_extract_string(doc, '$.k')") {
+	if err != nil || len(helper) != 1 || !strings.Contains(helper[0], `json_extract_string("doc", '$.k')`) {
 		t.Errorf("a helper is not written for DuckDB: %q (%v)", helper, err)
 	}
 }
