@@ -1,7 +1,9 @@
 package query
 
 import (
+	"bytes"
 	"errors"
+	"math/big"
 	"testing"
 	"time"
 )
@@ -66,28 +68,68 @@ func TestOpenRefusesALimitOfZeroOrLess(t *testing.T) {
 	}
 }
 
-// What it costs when this fails: a list, a map or a long text in an answer
-// counts for less than it holds, so Limits.Bytes lets more reach Go.
+// What it costs when this fails: a value in an answer, a NULL, an empty
+// text, a UNION or a big integer among them, counts for less than it holds,
+// so Limits.Bytes lets more reach Go.
 func TestSizeCountsEveryValueAnAnswerHolds(t *testing.T) {
 	t.Parallel()
+	type union struct {
+		Value any
+		Tag   string
+	}
 	for _, c := range []struct {
 		v    any
 		want int64
 	}{
-		{nil, 0},
-		{"abc", 3},
-		{[]byte{1, 2}, 2},
-		{[16]byte{}, 16},
+		{nil, 8},
+		{"", 8},
+		{"abc", 11},
+		{[]byte{1, 2}, 10},
+		{[16]byte{}, 24},
 		{int64(7), 8},
 		{true, 8},
 		{time.Time{}, 8},
-		{[]any{"ab", int64(1), nil}, 10},
-		{[]any{[]any{"abcd"}}, 4},
-		{map[string]any{"k": "vv"}, 3},
-		{map[any]any{int64(1): []any{"xyz"}}, 11},
+		{[]any{"ab", int64(1), nil}, 34},
+		{[]any{nil, nil, nil}, 32},
+		{[]any{"", ""}, 24},
+		{[]any{[]any{"abcd"}}, 28},
+		{map[string]any{"k": "vv"}, 27},
+		{map[any]any{int64(1): []any{"xyz"}}, 35},
+		{union{Value: "xyz", Tag: "t"}, 28},
+		{(*big.Int)(nil), 8},
+		{new(big.Int).SetBytes(bytes.Repeat([]byte{0xff}, 100)), 108},
 	} {
 		if got := size(c.v); got != c.want {
 			t.Errorf("size(%#v) = %d, want %d", c.v, got, c.want)
+		}
+	}
+}
+
+// What it costs when this fails: a SELECT runs SQL given as text, which the
+// one-SELECT check never parsed, or turns logging on, empties the log or
+// checkpoints, from wherever in the query it calls the function.
+func TestAParseThatCallsARefusedFunctionIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, out := range []string{
+		`{"error":false,"statements":[{"node":{"select_list":[{"function_name":"lower","value":"checkpoint"}]}}]}`,
+		`{"error":false,"statements":[{"node":{"from_table":{"type":"TABLE_FUNCTION","function":{"function_name":"range"}}}}]}`,
+	} {
+		if err := parsedOneSelect(out); err != nil {
+			t.Errorf("parsedOneSelect(%s) = %v, want it taken", out, err)
+		}
+	}
+	for _, name := range []string{
+		"query", "query_table", "json_execute_serialized_sql",
+		"enable_logging", "disable_logging", "truncate_duckdb_logs",
+		"checkpoint", "force_checkpoint", "CHECKPOINT", "Query",
+	} {
+		for _, out := range []string{
+			`{"error":false,"statements":[{"node":{"from_table":{"function":{"function_name":"` + name + `"}}}}]}`,
+			`{"error":false,"statements":[{"node":{"cte_map":{"map":[{"value":{"query":{"node":{"select_list":[{"children":[{"function_name":"` + name + `"}]}]}}}}]}}}]}`,
+		} {
+			if err := parsedOneSelect(out); !errors.Is(err, ErrNotOneSelect) {
+				t.Errorf("parsedOneSelect(%s) = %v, want ErrNotOneSelect", out, err)
+			}
 		}
 	}
 }

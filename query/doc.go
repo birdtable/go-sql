@@ -15,7 +15,9 @@
 // disabled_filesystems, which DuckDB reads back empty whatever it holds, and
 // memory_limit, whose SET fails Open if DuckDB refuses it and which the lock
 // holds after. The package adds only what DuckDB has no setting for: a
-// one-statement check, the time limit and the row cap.
+// one-statement check, a refusal by name of the functions that run SQL given
+// as text or change logging or checkpoint, the time limit and the row and
+// byte caps.
 //
 // It promises, where duckdb-go builds (Linux, macOS and Windows on amd64,
 // Linux and macOS on arm64):

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"reflect"
 	"strconv"
 	"strings"
@@ -22,7 +23,7 @@ var (
 	// ErrLimits is a Limits with a field of zero or less.
 	ErrLimits = errors.New("query: every limit must be more than zero")
 	// ErrNotOneSelect is a query that DuckDB does not parse as exactly one
-	// SELECT statement.
+	// SELECT statement, or one that calls a function refused by name.
 	ErrNotOneSelect = errors.New("query: the query is not exactly one SELECT")
 	// ErrTooManyRows is a query whose answer has more rows than Limits.Rows.
 	ErrTooManyRows = errors.New("query: the answer has more rows than the cap")
@@ -45,8 +46,9 @@ type Limits struct {
 	// Rows is the most rows an answer holds. A query with more is refused.
 	Rows int
 	// Bytes is the most bytes an answer holds, counted as each row is
-	// scanned: the length of each text, blob or JSON value, and 8 for each
-	// value of fixed size, a list's or a map's counted value by value. A
+	// scanned: 8 for every value, NULL and an empty text included, and the
+	// length of each text, blob, JSON or big integer value, a list's, a
+	// map's or a struct's counted value by value. A
 	// query with more is refused at the row that passes it. Zero is
 	// DefaultBytes, and less than zero is refused.
 	Bytes int64
@@ -210,7 +212,11 @@ func (r *Runner) checkLockdown(ctx context.Context) error {
 // Run answers query, which must be exactly one SELECT, with args as its
 // bound values: nothing of args is ever written into the query's text. The
 // query is refused with ErrNotOneSelect before it runs when DuckDB does not
-// parse it as one SELECT, with context.DeadlineExceeded when it runs past
+// parse it as one SELECT or when it calls, at any depth, a function that runs
+// SQL given as text (query, query_table, json_execute_serialized_sql) or that
+// changes logging or checkpoints (enable_logging, disable_logging,
+// truncate_duckdb_logs, checkpoint, force_checkpoint), with
+// context.DeadlineExceeded when it runs past
 // Limits.Timeout, and with ErrTooManyRows or ErrTooManyBytes when its answer
 // passes Limits.Rows or Limits.Bytes.
 //
@@ -270,40 +276,74 @@ func (r *Runner) Run(ctx context.Context, query string, args ...any) (Answer, er
 }
 
 // size is the bytes Limits.Bytes counts for v, one value as database/sql
-// scans it into an any: the length of a string or a []byte, the sum of its
-// elements or entries for a list, an array or a map, nothing for NULL, and
-// 8 for any other value.
-func size(v any) int64 {
-	switch v := v.(type) {
-	case nil:
-		return 0
-	case string:
-		return int64(len(v))
-	case []byte:
-		return int64(len(v))
+// scans it into an any. Every value counts 8, NULL and an empty text
+// included, and to that a text or a blob adds its length, a list, an array
+// or a map each of its elements or entries, a struct (a UNION, a DECIMAL)
+// each of its fields, a pointer what it points to, and a big integer its
+// bytes. A time is 8.
+func size(v any) int64 { return sizeOf(reflect.ValueOf(v)) }
+
+// word is what size counts for a value of fixed size, and at least for any.
+const word = 8
+
+func sizeOf(rv reflect.Value) int64 {
+	if !rv.IsValid() {
+		return word
 	}
-	rv := reflect.ValueOf(v)
+	if rv.Kind() == reflect.Interface {
+		if rv.IsNil() {
+			return word
+		}
+		return sizeOf(rv.Elem())
+	}
+	if n, ok := sizeOfKnown(rv); ok {
+		return n
+	}
+	n := int64(word)
 	switch rv.Kind() {
 	case reflect.String:
-		return int64(rv.Len())
+		n += int64(rv.Len())
 	case reflect.Slice, reflect.Array:
 		if rv.Type().Elem().Kind() == reflect.Uint8 {
-			return int64(rv.Len())
+			return n + int64(rv.Len())
 		}
-		var n int64
 		for i := range rv.Len() {
-			n += size(rv.Index(i).Interface())
+			n += sizeOf(rv.Index(i))
 		}
-		return n
 	case reflect.Map:
-		var n int64
 		for it := rv.MapRange(); it.Next(); {
-			n += size(it.Key().Interface()) + size(it.Value().Interface())
+			n += sizeOf(it.Key()) + sizeOf(it.Value())
 		}
-		return n
-	default:
-		return 8
+	case reflect.Struct:
+		for _, f := range rv.Fields() {
+			n += sizeOf(f)
+		}
+	case reflect.Pointer:
+		if !rv.IsNil() {
+			n += sizeOf(rv.Elem())
+		}
+	default: // every other kind is of fixed size
 	}
+	return n
+}
+
+// sizeOfKnown counts a time as 8 and a big integer by its bytes.
+func sizeOfKnown(rv reflect.Value) (int64, bool) {
+	switch rv.Type() {
+	case reflect.TypeFor[time.Time]():
+		return word, true
+	case reflect.TypeFor[*big.Int]():
+		if rv.IsNil() {
+			return word, true
+		}
+		if !rv.CanInterface() {
+			return 0, false
+		}
+		if b, ok := reflect.TypeAssert[*big.Int](rv); ok {
+			return word + int64(len(b.Bytes())), true
+		}
+	}
+	return 0, false
 }
 
 // oneSelect asks DuckDB's own parser, through json_serialize_sql with the
@@ -317,12 +357,12 @@ func (r *Runner) oneSelect(ctx context.Context, query string) error {
 	return parsedOneSelect(out)
 }
 
-// parsedOneSelect reads json_serialize_sql's answer: one statement and no
-// error, or ErrNotOneSelect.
+// parsedOneSelect reads json_serialize_sql's answer: one statement, no error
+// and no function refused by name anywhere in it, or ErrNotOneSelect.
 func parsedOneSelect(out string) error {
 	var parsed struct {
-		Error      *bool             `json:"error"`
-		Statements []json.RawMessage `json:"statements"`
+		Error      *bool `json:"error"`
+		Statements []any `json:"statements"`
 	}
 	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
 		return fmt.Errorf("%w: the parse is not JSON: %w", ErrNotOneSelect, err)
@@ -333,7 +373,46 @@ func parsedOneSelect(out string) error {
 	if len(parsed.Statements) != 1 {
 		return fmt.Errorf("%w: it holds %d statements", ErrNotOneSelect, len(parsed.Statements))
 	}
+	if name, ok := refusedCall(parsed.Statements[0]); ok {
+		return fmt.Errorf("%w: it calls %s, which the runner refuses by name", ErrNotOneSelect, name)
+	}
 	return nil
+}
+
+// refusedCall walks a parsed statement, every subquery, CTE and argument of
+// it, for a call of a function that refused names.
+func refusedCall(node any) (string, bool) {
+	switch node := node.(type) {
+	case map[string]any:
+		if name, ok := node["function_name"].(string); ok && refused(strings.ToLower(name)) {
+			return name, true
+		}
+		for _, child := range node {
+			if name, ok := refusedCall(child); ok {
+				return name, true
+			}
+		}
+	case []any:
+		for _, child := range node {
+			if name, ok := refusedCall(child); ok {
+				return name, true
+			}
+		}
+	}
+	return "", false
+}
+
+// refused is whether a SELECT may not call the function name: one that runs
+// SQL handed to it as text, so the one-SELECT check never sees that SQL, or
+// one that turns logging on or off, empties the log, or checkpoints.
+func refused(name string) bool {
+	switch name {
+	case "query", "query_table", "json_execute_serialized_sql",
+		"enable_logging", "disable_logging", "truncate_duckdb_logs",
+		"checkpoint", "force_checkpoint":
+		return true
+	}
+	return false
 }
 
 // Close closes the database. A Run after it is refused with ErrClosed.
