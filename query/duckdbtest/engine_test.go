@@ -34,14 +34,14 @@ func TestRunRefusesAnAnswerPastTheByteCap(t *testing.T) {
 		`SELECT union_value(t := repeat('x', 2000000))`,
 		`SELECT repeat('9', 20000)::BIGNUM`,
 		`SELECT list_resize([NULL::INTEGER], 2000000)`,
-		`SELECT list_resize([''], 2000000)`,
+		`SELECT list_resize([''], 2000000, '')`,
 	} {
 		if a, err := r.Run(t.Context(), q); !errors.Is(err, query.ErrTooManyBytes) {
 			t.Errorf("%s under a cap of 1000 bytes: %d rows (%v), want ErrTooManyBytes", q, len(a.Rows), err)
 		}
 	}
 	r = open(t, fixture(t), limits())
-	q := `SELECT repeat('x', 1024) FROM range(70000)`
+	q := `SELECT repeat('x', 1048576) FROM range(70)`
 	if a, err := r.Run(t.Context(), q); !errors.Is(err, query.ErrTooManyBytes) {
 		t.Errorf("%s under the default cap: %d rows (%v), want ErrTooManyBytes", q, len(a.Rows), err)
 	}
@@ -82,8 +82,11 @@ func TestRunStopsOneLongFunctionCallNearTheTimeLimit(t *testing.T) {
 // run SQL given as text, and those that change logging or checkpoint.
 func refusedByName() []string {
 	return []string{
-		"checkpoint", "disable_logging", "enable_logging", "force_checkpoint",
-		"json_execute_serialized_sql", "query", "query_table", "truncate_duckdb_logs",
+		"checkpoint", "disable_checkpoint_on_shutdown", "disable_logging", "duckdb_format_sql",
+		"duckdb_live_query_metrics", "enable_checkpoint_on_shutdown", "enable_logging",
+		"force_checkpoint", "json_execute_serialized_sql", "json_serialize_plan",
+		"json_serialize_sql", "query", "query_table", "sql_auto_complete", "sql_tokenize",
+		"truncate_duckdb_logs", "write_log",
 	}
 }
 
@@ -139,7 +142,7 @@ func TestEveryFunctionThatRunsSQLTextIsListed(t *testing.T) {
 	t.Parallel()
 	r := open(t, fixture(t), limits())
 	a, err := r.Run(t.Context(), `SELECT DISTINCT function_name FROM duckdb_functions()
-		WHERE regexp_matches(lower(function_name), 'sql|query|exec|log|checkpoint') ORDER BY 1`)
+		WHERE regexp_matches(lower(function_name), 'sql|query|exec|log|checkpoint|plan|serial') ORDER BY 1`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,15 +152,17 @@ func TestEveryFunctionThatRunsSQLTextIsListed(t *testing.T) {
 	}
 	// Each name the pattern finds is refused, or taken for the reason beside it.
 	taken := map[string]string{
-		"current_query":        "returns the text of the query that calls it",
-		"duckdb_log_contexts":  "reads the log, which stays off",
-		"duckdb_logs":          "reads the log, which stays off",
-		"json_deserialize_sql": "turns a parse back into text, and runs nothing",
-		"json_serialize_sql":   "parses, and runs nothing",
-		"log":                  "the logarithm",
-		"log10":                "the logarithm",
-		"log2":                 "the logarithm",
-		"sql_auto_complete":    "suggests text, and runs nothing",
+		"current_catalog":          "returns the catalog's name",
+		"current_query":            "returns the text of the query that calls it",
+		"current_query_id":         "returns the number of the query that calls it",
+		"duckdb_log_contexts":      "reads the log, which stays off",
+		"duckdb_logs":              "reads the log, which stays off",
+		"duckdb_logs_parsed":       "reads the log, which stays off",
+		"json_deserialize_sql":     "turns a parse back into text, and runs nothing",
+		"log":                      "the logarithm",
+		"log10":                    "the logarithm",
+		"log2":                     "the logarithm",
+		"parse_duckdb_log_message": "parses a log line handed to it",
 	}
 	want := refusedByName()
 	for name := range taken {
@@ -165,7 +170,7 @@ func TestEveryFunctionThatRunsSQLTextIsListed(t *testing.T) {
 	}
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
-		t.Errorf("functions whose names match sql, query, exec, log or checkpoint:\n got %q\nwant %q", got, want)
+		t.Errorf("functions whose names match sql, query, exec, log, checkpoint, plan or serial:\n got %q\nwant %q", got, want)
 	}
 }
 
@@ -173,8 +178,7 @@ func TestEveryFunctionThatRunsSQLTextIsListed(t *testing.T) {
 // through the sqlite extension, loaded or fetched while DuckDB opens it.
 func TestOpenRefusesASQLiteFile(t *testing.T) {
 	t.Parallel()
-	path := sqliteFile(t)
-	r, err := query.Open(t.Context(), path, limits())
+	r, err := query.Open(t.Context(), legacyFile(t), limits())
 	if err == nil {
 		t.Error("opened a file in SQLite's format")
 		if err := r.Close(); err != nil {
@@ -182,46 +186,90 @@ func TestOpenRefusesASQLiteFile(t *testing.T) {
 		}
 		return
 	}
-	t.Logf("Open with the settings: %v", err)
-	if !strings.Contains(strings.ToLower(err.Error()), "sqlite") {
-		t.Errorf("Open of a SQLite file: %v, want DuckDB's refusal of the sqlite extension", err)
+	if !strings.Contains(err.Error(), "Loading external extensions is disabled through configuration") {
+		t.Errorf("Open of a SQLite file: %v, want DuckDB's refusal to load an extension", err)
 	}
 }
 
-// What it costs when this fails: without the extension settings DuckDB
-// fetches the sqlite extension to open a SQLite file. The row opens with
-// access_mode alone and an empty extension directory and repository, so
-// nothing is fetched from the network, and logs the error beside the one
-// above.
-func TestASQLiteFileOpenedWithoutTheSettingsFetchesNothing(t *testing.T) {
+// What it costs when this fails: the row above passes on the settings'
+// account when DuckDB would refuse the file without them. With access_mode
+// alone it reaches for the sqlite extension, from an empty local repository
+// so that nothing comes from the network, and fails another way.
+func TestWithoutTheSettingsASQLiteFileReachesForTheExtension(t *testing.T) {
 	t.Parallel()
-	path := sqliteFile(t)
-	ext, repo := t.TempDir(), t.TempDir()
-	db, err := sql.Open("duckdb", path+"?access_mode=READ_ONLY&extension_directory="+url.QueryEscape(ext)+
-		"&custom_extension_repository="+url.QueryEscape(repo))
+	db, err := sql.Open("duckdb", legacyFile(t)+"?access_mode=READ_ONLY&extension_directory="+
+		url.QueryEscape(t.TempDir())+"&custom_extension_repository="+url.QueryEscape(t.TempDir()))
 	if err == nil {
 		err = db.PingContext(t.Context())
 		if cerr := db.Close(); cerr != nil {
 			t.Error(cerr)
 		}
 	}
-	t.Logf("open with access_mode alone: %v", err)
-	if err != nil && strings.Contains(err.Error(), "configuration") {
-		t.Errorf("the row's own settings were refused: %v", err)
-	}
-	if entries, rerr := os.ReadDir(ext); rerr != nil || len(entries) != 0 {
-		t.Errorf("the extension directory holds %d entries (%v), want none", len(entries), rerr)
+	if err == nil || !strings.Contains(err.Error(), `Failed to install local extension "sqlite_scanner"`) {
+		t.Errorf("open with access_mode alone: %v, want DuckDB's try to install sqlite_scanner", err)
 	}
 }
 
-func sqliteFile(t *testing.T) string {
+// legacyFile is a file whose first bytes are SQLite's, at a path that does
+// not hold the word.
+func legacyFile(t *testing.T) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "sqlite.db")
+	path := filepath.Join(t.TempDir(), "legacy.db")
 	head := append([]byte("SQLite format 3\x00"), make([]byte, 4080)...)
 	if err := os.WriteFile(path, head, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return path
+}
+
+// stored makes a DuckDB file holding what stmts make, and closes it.
+func stored(t *testing.T, stmts ...string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "stored.db")
+	db, err := sql.Open("duckdb", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range stmts {
+		if _, err := db.ExecContext(t.Context(), s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// What it costs when this fails: a view or a macro stored in the file runs
+// SQL given as text, logs or checkpoints when a SELECT names it, past the
+// refusal by name that reads only the query.
+func TestOpenRefusesAFileWhoseViewsOrMacrosCallARefusedFunction(t *testing.T) {
+	t.Parallel()
+	for name, stmts := range map[string][]string{
+		"view of query":   {`CREATE VIEW vq AS SELECT * FROM query('SELECT 42 AS x')`},
+		"table macro":     {`CREATE MACRO lg() AS TABLE SELECT * FROM enable_logging()`},
+		"view checkpoint": {`CREATE VIEW vck AS SELECT * FROM checkpoint()`},
+		"view of a view": {
+			`CREATE VIEW inner_v AS SELECT * FROM query('SELECT 1 AS x')`,
+			`CREATE VIEW outer_v AS SELECT * FROM inner_v`,
+		},
+		"scalar macro":           {`CREATE MACRO m() AS (SELECT count(*) FROM query('SELECT 1'))`},
+		"name that hides the AS": {`CREATE VIEW "x AS SELECT 1 --" AS SELECT * FROM query('SELECT 1')`},
+	} {
+		if r, err := query.Open(t.Context(), stored(t, stmts...), limits()); !errors.Is(err, query.ErrNotOneSelect) {
+			t.Errorf("%s: Open = %v, want ErrNotOneSelect", name, err)
+			if err == nil {
+				if err := r.Close(); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+	}
+	r := open(t, stored(t, `CREATE VIEW ok AS SELECT 1 AS x`, `CREATE MACRO add1(a) AS a + 1`), limits())
+	if got := one(t, r, `SELECT add1(x) FROM ok`); fmt.Sprint(got) != "2" {
+		t.Errorf("a file of a plain view and macro answers %v, want 2", got)
+	}
 }
 
 // What it costs when this fails: a second Runner on a file answers while

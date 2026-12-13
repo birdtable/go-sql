@@ -139,7 +139,87 @@ func Open(ctx context.Context, path string, limits Limits) (*Runner, error) {
 	if err := r.lockDown(ctx); err != nil {
 		return nil, errors.Join(err, r.Close())
 	}
+	if err := r.checkDefinitions(ctx); err != nil {
+		return nil, errors.Join(err, r.Close())
+	}
 	return r, nil
+}
+
+// checkDefinitions refuses, with ErrNotOneSelect, a file whose own views or
+// macros call a function the runner refuses by name: the file is as
+// untrusted as a query, and a SELECT of a view runs the view's query. A view
+// is stored as its CREATE statement, so each text after an AS in it that
+// parses is walked, the view's query among them, and a definition none of
+// whose texts parses is refused. The check runs under Limits.Timeout.
+func (r *Runner) checkDefinitions(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, r.limits.Timeout)
+	defer cancel()
+	defs, err := r.definitions(ctx)
+	if err != nil {
+		return fmt.Errorf("query: read the file's views and macros: %w", err)
+	}
+	for _, def := range defs {
+		if err := r.checkDefinition(ctx, def); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// definitions is the text of every view and macro the file holds.
+func (r *Runner) definitions(ctx context.Context) (defs []string, err error) {
+	rows, err := r.conn.QueryContext(ctx, `SELECT sql FROM duckdb_views() WHERE NOT internal
+		UNION ALL SELECT macro_definition FROM duckdb_functions()
+		WHERE NOT internal AND function_type IN ('macro', 'table_macro')`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	for rows.Next() {
+		var def sql.NullString
+		if err := rows.Scan(&def); err != nil {
+			return nil, err
+		}
+		defs = append(defs, def.String)
+	}
+	return defs, rows.Err()
+}
+
+// checkDefinition walks every text of def that DuckDB parses: def, def as
+// a SELECT's expression, and what follows each AS in it.
+func (r *Runner) checkDefinition(ctx context.Context, def string) error {
+	texts := []string{def, "SELECT " + def}
+	upper := strings.ToUpper(def)
+	for i := strings.Index(upper, "AS"); i >= 0; {
+		texts = append(texts, def[i+2:])
+		j := strings.Index(upper[i+2:], "AS")
+		if j < 0 {
+			break
+		}
+		i += 2 + j
+	}
+	parsed := false
+	for _, text := range texts {
+		var out string
+		if err := r.conn.QueryRowContext(ctx, `SELECT json_serialize_sql(?)::VARCHAR`, text).Scan(&out); err != nil {
+			return fmt.Errorf("query: parse a stored definition: %w", errors.Join(err, ctx.Err()))
+		}
+		var p struct {
+			Error      *bool `json:"error"`
+			Statements []any `json:"statements"`
+		}
+		if json.Unmarshal([]byte(out), &p) != nil || p.Error == nil || *p.Error {
+			continue
+		}
+		parsed = true
+		if name, ok := refusedCall(p.Statements); ok {
+			return fmt.Errorf("%w: the file's view or macro calls %s, which the runner refuses by name", ErrNotOneSelect, name)
+		}
+	}
+	if !parsed {
+		return fmt.Errorf("%w: a view or macro of the file does not parse", ErrNotOneSelect)
+	}
+	return nil
 }
 
 // lockDown takes the Runner's one connection and makes the lockdown
@@ -212,13 +292,12 @@ func (r *Runner) checkLockdown(ctx context.Context) error {
 // Run answers query, which must be exactly one SELECT, with args as its
 // bound values: nothing of args is ever written into the query's text. The
 // query is refused with ErrNotOneSelect before it runs when DuckDB does not
-// parse it as one SELECT or when it calls, at any depth, a function that runs
-// SQL given as text (query, query_table, json_execute_serialized_sql) or that
-// changes logging or checkpoints (enable_logging, disable_logging,
-// truncate_duckdb_logs, checkpoint, force_checkpoint), with
-// context.DeadlineExceeded when it runs past
-// Limits.Timeout, and with ErrTooManyRows or ErrTooManyBytes when its answer
-// passes Limits.Rows or Limits.Bytes.
+// parse it as one SELECT or when it calls, at any depth, a function that
+// takes SQL as text (query, query_table, json_serialize_sql and the like),
+// writes to or switches the log, checkpoints, or reads the metrics of
+// running queries. It is refused with context.DeadlineExceeded when it runs
+// past Limits.Timeout, and with ErrTooManyRows or ErrTooManyBytes when its
+// answer passes Limits.Rows or Limits.Bytes.
 //
 // DuckDB makes the whole answer, under Limits.Memory, before Run reads a
 // row: memory_limit bounds the engine, and Rows and Bytes bound only the
@@ -402,14 +481,17 @@ func refusedCall(node any) (string, bool) {
 	return "", false
 }
 
-// refused is whether a SELECT may not call the function name: one that runs
-// SQL handed to it as text, so the one-SELECT check never sees that SQL, or
-// one that turns logging on or off, empties the log, or checkpoints.
+// refused is whether a SELECT may not call the function name: one that
+// takes SQL as text, so the one-SELECT check never parsed that SQL, or one
+// that writes to or turns on or off the log, checkpoints, or reads the
+// metrics of queries that run.
 func refused(name string) bool {
 	switch name {
-	case "query", "query_table", "json_execute_serialized_sql",
-		"enable_logging", "disable_logging", "truncate_duckdb_logs",
-		"checkpoint", "force_checkpoint":
+	case "query", "query_table", "json_execute_serialized_sql", "json_serialize_sql",
+		"json_serialize_plan", "duckdb_format_sql", "sql_tokenize", "sql_auto_complete",
+		"enable_logging", "disable_logging", "truncate_duckdb_logs", "write_log",
+		"checkpoint", "force_checkpoint", "enable_checkpoint_on_shutdown",
+		"disable_checkpoint_on_shutdown", "duckdb_live_query_metrics":
 		return true
 	}
 	return false

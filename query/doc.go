@@ -15,9 +15,10 @@
 // disabled_filesystems, which DuckDB reads back empty whatever it holds, and
 // memory_limit, whose SET fails Open if DuckDB refuses it and which the lock
 // holds after. The package adds only what DuckDB has no setting for: a
-// one-statement check, a refusal by name of the functions that run SQL given
-// as text or change logging or checkpoint, the time limit and the row and
-// byte caps.
+// one-statement check, a refusal by name of the functions that take SQL as
+// text, log or checkpoint, the time limit and the row and byte caps. The file
+// is as untrusted as a query: Open refuses one whose own views or macros call
+// a refused function, and the lockdown holds as the second line under both.
 //
 // It promises, where duckdb-go builds (Linux, macOS and Windows on amd64,
 // Linux and macOS on arm64):

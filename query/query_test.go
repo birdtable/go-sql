@@ -119,9 +119,11 @@ func TestAParseThatCallsARefusedFunctionIsRefused(t *testing.T) {
 		}
 	}
 	for _, name := range []string{
-		"query", "query_table", "json_execute_serialized_sql",
-		"enable_logging", "disable_logging", "truncate_duckdb_logs",
-		"checkpoint", "force_checkpoint", "CHECKPOINT", "Query",
+		"query", "query_table", "json_execute_serialized_sql", "json_serialize_sql",
+		"json_serialize_plan", "duckdb_format_sql", "sql_tokenize", "sql_auto_complete",
+		"enable_logging", "disable_logging", "truncate_duckdb_logs", "write_log",
+		"checkpoint", "force_checkpoint", "enable_checkpoint_on_shutdown",
+		"disable_checkpoint_on_shutdown", "duckdb_live_query_metrics", "CHECKPOINT", "Query",
 	} {
 		for _, out := range []string{
 			`{"error":false,"statements":[{"node":{"from_table":{"function":{"function_name":"` + name + `"}}}}]}`,
