@@ -73,8 +73,12 @@ func (d duckdb) create(t Table, _ []ForeignKey) ([]string, error) {
 	if len(t.PrimaryKey) > 0 {
 		lines = append(lines, "PRIMARY KEY ("+names(d, t.PrimaryKey)+")")
 	}
-	return append(out, createTable(d.name(t.Name), lines, "")), nil
+	out = append(out, createTable(d.name(t.Name), lines, ""))
+	return append(out, comments(d, t, plainLiteral)...), nil
 }
+
+// view replaces v, and gives it its comment.
+func (d duckdb) view(v View, query string) []string { return replaceView(d, v, query, plainLiteral) }
 
 // alter is nothing: DuckDB is given no foreign key.
 func (duckdb) alter(Table, []ForeignKey) []string { return nil }

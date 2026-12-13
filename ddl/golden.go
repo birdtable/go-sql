@@ -11,7 +11,8 @@ import (
 
 // Goldens is the files that show tables as each database gets them, by
 // name: sqlite.sql, postgres.sql and duckdb.sql, the statements of
-// [Render], and references.sql, each of [References] under its name. Write
+// [Render], references.sql, each of [References] under its name, and, where
+// a table has a check, checks.sql, each of [Checks] under its name. Write
 // them beside the definitions and a change to a table is a diff in review.
 func Goldens(tables []Table) (map[string]string, error) {
 	out := map[string]string{}
@@ -31,6 +32,17 @@ func Goldens(tables []Table) (map[string]string, error) {
 		b.WriteString("-- " + r.Name + "\n" + r.Query + "\n")
 	}
 	out["references.sql"] = b.String()
+	checks, err := Checks(tables)
+	if err != nil {
+		return nil, fmt.Errorf("checks.sql: %w", err)
+	}
+	if len(checks) > 0 {
+		var c strings.Builder
+		for _, check := range checks {
+			c.WriteString("-- " + check.Name + "\n" + check.Query + ";\n")
+		}
+		out["checks.sql"] = c.String()
+	}
 	return out, nil
 }
 

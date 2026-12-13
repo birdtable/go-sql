@@ -15,6 +15,8 @@ type Dialect interface {
 	create(t Table, keys []ForeignKey) ([]string, error)
 	// alter is what adds t's keys once every table is made.
 	alter(t Table, keys []ForeignKey) []string
+	// view is what makes v again over its rendered query.
+	view(v View, query string) []string
 }
 
 // Render is the statements that make tables in d, one statement each: for

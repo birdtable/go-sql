@@ -1,0 +1,3 @@
+kind: Added
+body: '`ddl`: a `Comment` on a `Table` and on a `Column`, written as `COMMENT ON` for DuckDB and PostgreSQL, where it reads back as data; a `View` declared as data, made by `RenderViews` after the tables; and a table''s named `Checks`, queries of the rows that break a rule, given by `Checks` as `References` gives its counts, and in `checks.sql` among the goldens of a schema that has one.'
+time: 2026-12-13T21:39:00.000000+00:00

@@ -60,7 +60,7 @@ func (d postgres) create(t Table, _ []ForeignKey) ([]string, error) {
 	if len(t.PrimaryKey) > 0 {
 		lines = append(lines, "PRIMARY KEY ("+names(d, t.PrimaryKey)+")")
 	}
-	return []string{createTable(d.name(t.Name), lines, "")}, nil
+	return append([]string{createTable(d.name(t.Name), lines, "")}, comments(d, t, escapeLiteral)...), nil
 }
 
 // alter adds each key under PostgreSQL's own name for it, where the table
@@ -77,6 +77,9 @@ func (d postgres) alter(t Table, keys []ForeignKey) []string {
 	}
 	return out
 }
+
+// view replaces v, and gives it its comment.
+func (d postgres) view(v View, query string) []string { return replaceView(d, v, query, escapeLiteral) }
 
 // glob is a CHECK's "column [NOT] GLOB 'pattern'".
 var glob = regexp.MustCompile(`("[a-z0-9_]+"|\b[A-Za-z_][A-Za-z0-9_]*)(\s+(?i:NOT))?\s+(?i:GLOB)\s+'((?:[^']|'')*)'`)

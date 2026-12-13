@@ -44,6 +44,14 @@ func TestRenderRefusesWhatCannotBeMade(t *testing.T) {
 		"a has no column z":           index(ddl.Index{Name: "i", Columns: []string{"z"}}),
 		"pairs 1 columns with 0":      key(ddl.ForeignKey{Columns: []string{"b"}, Ref: "a"}),
 		"neither its primary key nor": key(ddl.ForeignKey{Columns: []string{"b"}, Ref: "a", RefColumns: []string{"b"}}),
+		"the comment is not UTF-8":    one(func(t *ddl.Table) { t.Comment = "a\x00b" }),
+		"b's comment is not UTF-8":    column(ddl.Column{Name: "b", Type: ddl.Integer, Comment: "\xff"}),
+		`check "B" is misnamed`:       one(func(t *ddl.Table) { t.Checks = []ddl.Check{{Name: "B", Query: "SELECT 1"}} }),
+		`check "c" is misnamed or named twice`: one(func(t *ddl.Table) {
+			t.Checks = []ddl.Check{{Name: "c", Query: "SELECT 1"}, {Name: "c", Query: "SELECT 2"}}
+		}),
+		"check c: the query is empty":              one(func(t *ddl.Table) { t.Checks = []ddl.Check{{Name: "c", Query: " \n"}} }),
+		"check c: the query ends with a semicolon": one(func(t *ddl.Table) { t.Checks = []ddl.Check{{Name: "c", Query: "SELECT 1; "}} }),
 	} {
 		if _, err := ddl.Render(ddl.SQLite, tables); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("want an error saying %q, got %v", want, err)

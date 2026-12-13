@@ -4,6 +4,8 @@ CREATE TABLE IF NOT EXISTS authors (
   active BIGINT NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
   PRIMARY KEY (id)
 );
+COMMENT ON TABLE authors IS E'Who writes the books: one row a person, "a\\b" and ''c'' kept as written.';
+COMMENT ON COLUMN authors.name IS E'The name on the cover.';
 CREATE TABLE IF NOT EXISTS books (
   author_id BIGINT NOT NULL,
   isbn TEXT NOT NULL CHECK (isbn ~ '^[0-9].*$'),
@@ -17,6 +19,7 @@ CREATE TABLE IF NOT EXISTS books (
   extra TEXT,
   PRIMARY KEY (author_id, isbn)
 );
+COMMENT ON COLUMN books."order" IS E'Where the book stands on its shelf.';
 CREATE UNIQUE INDEX IF NOT EXISTS books_isbn ON books (isbn);
 CREATE INDEX IF NOT EXISTS books_order_at ON books ("order", at);
 CREATE TABLE IF NOT EXISTS loans (

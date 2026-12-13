@@ -38,4 +38,15 @@
 // turns foreign_keys on. DuckDB is given none, since it cannot defer one:
 // [References] is one query per key that counts the rows with no parent.
 // A key is written only where the table it names is among those rendered.
+//
+// # Comments, views and checks
+//
+// A table's and a column's Comment are COMMENT ON statements in DuckDB and
+// PostgreSQL, which keep them where a program reads them back:
+// duckdb_tables() and duckdb_columns() in DuckDB, obj_description and
+// col_description in PostgreSQL. SQLite keeps none.
+//
+// A [View] is declared as data and made by [RenderViews], after the tables.
+// A table's Checks are named queries of the rows that break a rule, which
+// [Checks] gives as [References] gives its counts.
 package ddl
