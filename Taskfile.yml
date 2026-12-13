@@ -316,6 +316,11 @@ tasks:
       - bash .github/ci/ci-databases-2.sh
       - bash .github/ci/ci-databases-3.sh
 
+  ci-duckdb:
+    desc: the DuckDB modules on a system with no PostgreSQL, release-tier.yml's macOS leg
+    cmds:
+      - bash .github/duckdb.sh
+
   ci-checks:
     desc: 'test.yml''s checks job on Linux: warm the caches, then task ci'
     cmds:
