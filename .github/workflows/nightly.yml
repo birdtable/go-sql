@@ -10,7 +10,10 @@ on:
 # group starts with this file's name. What it reads: birdtable/ci docs/own-ci.md
 concurrency:
   group: >-
-    ${{ github.event_name != 'pull_request' && format('nightly-{0}', github.run_id)
+    ${{ github.event_name != 'pull_request' && github.ref_type == 'tag' && format('nightly-release-{0}', github.ref_name)
+    || github.event_name != 'pull_request' && format('nightly-{0}', github.run_id)
+    || github.event.action == 'labeled' && !contains(fromJSON('["ci:full","ci:os","ci:race-all"]'), github.event.label.name) && format('nightly-label-{0}', github.run_id)
+    || github.event.action == 'edited' && !github.event.changes.title && !github.event.changes.body && format('nightly-unread-{0}', github.run_id)
     || startsWith(github.head_ref, 'drain-') && (github.event.pull_request.draft != true && github.event.action != 'synchronize' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && format('nightly-{0}', github.ref)
     || !startsWith(github.head_ref, 'drain-') && contains(github.event.pull_request.labels.*.name, 'ci:full') && format('nightly-ci-full-{0}', github.ref)
     || format('nightly-{0}', github.run_id) }}
@@ -20,7 +23,7 @@ permissions:
   actions: read
 jobs:
   nightly:
-    uses: birdtable/ci/.github/workflows/go-nightly.yml@1338fb70937cd6b0c7754bba7108f3be83f7904b # main
+    uses: birdtable/ci/.github/workflows/go-nightly.yml@27e84d60bf2d3e7150e82be7c9997fae58aeba2b # main
     with:
       modules: '[".", "tools/gate"]'
       fetch-depth: 0
@@ -32,7 +35,7 @@ jobs:
     needs: nightly
     runs-on: ubuntu-latest
     steps:
-      - uses: birdtable/ci/actions/verdict@1338fb70937cd6b0c7754bba7108f3be83f7904b # main
+      - uses: birdtable/ci/actions/verdict@27e84d60bf2d3e7150e82be7c9997fae58aeba2b # main
         with:
           needs: ${{ toJSON(needs) }}
           proof: true
@@ -45,9 +48,9 @@ jobs:
       actions: write
     steps:
       # The report writes, so it runs at a full commit, passed again as ref.
-      - uses: birdtable/ci/actions/nightly-report@1338fb70937cd6b0c7754bba7108f3be83f7904b # main
+      - uses: birdtable/ci/actions/nightly-report@27e84d60bf2d3e7150e82be7c9997fae58aeba2b # main
         with:
-          ref: 1338fb70937cd6b0c7754bba7108f3be83f7904b
+          ref: 27e84d60bf2d3e7150e82be7c9997fae58aeba2b
           result: ${{ needs.nightly.result }}
           moved: ${{ needs.nightly.outputs.moved }}
           unused-skips: ${{ needs.nightly.outputs.unused-skips }}
