@@ -29,6 +29,7 @@ query	TestOpenRefusesAHostileName	all	Open refuses with ErrName, before anything
 query	TestOpenRefusesALimitOfZeroOrLess	all	Open refuses with ErrLimits a Limits with any field of zero or less, before anything opens.
 query/duckdbtest	TestEachRefusalChangesNothing	all	A write, a file read or write, a network read, an extension load, a settings change, an attach and a second statement are each refused, and the database file is unchanged.
 query/duckdbtest	TestOpenLeavesEverySettingLockedDown	all	After Open the database is read only, reaches no file, network or extension, and has its configuration locked.
+query/duckdbtest	TestOpenRefusesAFileOpenToWrite	all	Open of a database the program holds open to write is refused, and the writer goes on.
 query/duckdbtest	TestOpenRefusesAMissingFileAndMakesNone	all	Open of a path with no database is refused and makes no file.
 query/duckdbtest	TestRunRefusesAQueryPastTheTimeLimit	all	A query past Limits.Timeout is refused with context.DeadlineExceeded, and the runner answers the next query.
 query/duckdbtest	TestRunRefusesAnAnswerPastTheRowCap	all	An answer of more rows than Limits.Rows is refused with ErrTooManyRows, and one of Limits.Rows rows is given whole.

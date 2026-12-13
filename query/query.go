@@ -66,18 +66,24 @@ type Runner struct {
 // under: duckdb-go registers itself as it.
 const driverName = "duckdb"
 
+// A setting is one line of the lockdown: the SET that makes it, and the
+// value duckdb_settings() reads back for name, or "" for a setting DuckDB
+// reads back empty whatever it holds.
+type setting struct{ name, set, want string }
+
 // lockdown is the settings Open makes, in the order it makes them, after the
-// database is opened read only. The memory and thread limits go between the
-// last two lines, and lock_configuration is always last. want is the value
-// duckdb_settings() reads back, or "" for a setting DuckDB reads back empty
-// whatever it holds: disabled_filesystems does, so its refusal is held by a
-// test of what it refuses, not by checkLockdown.
-var lockdown = []struct{ name, set, want string }{
-	{"enable_external_access", "SET enable_external_access = false", "false"},
-	{"disabled_filesystems", "SET disabled_filesystems = 'LocalFileSystem'", ""},
-	{"autoload_known_extensions", "SET autoload_known_extensions = false", "false"},
-	{"autoinstall_known_extensions", "SET autoinstall_known_extensions = false", "false"},
-	{"allow_community_extensions", "SET allow_community_extensions = false", "false"},
+// database is opened read only. The memory and thread limits follow them,
+// and lock_configuration is always last. disabled_filesystems reads back
+// empty, so its refusal is held by a test of what it refuses, not by
+// checkLockdown.
+func lockdown() []setting {
+	return []setting{
+		{"enable_external_access", "SET enable_external_access = false", "false"},
+		{"disabled_filesystems", "SET disabled_filesystems = 'LocalFileSystem'", ""},
+		{"autoload_known_extensions", "SET autoload_known_extensions = false", "false"},
+		{"autoinstall_known_extensions", "SET autoinstall_known_extensions = false", "false"},
+		{"allow_community_extensions", "SET allow_community_extensions = false", "false"},
+	}
 }
 
 // Open opens the DuckDB database file at path read only, through the driver
@@ -117,8 +123,9 @@ func (r *Runner) lockDown(ctx context.Context) error {
 		return fmt.Errorf("query: open: %w", err)
 	}
 	r.conn = conn
-	sets := make([]string, 0, len(lockdown)+3)
-	for _, s := range lockdown {
+	settings := lockdown()
+	sets := make([]string, 0, len(settings)+3)
+	for _, s := range settings {
 		sets = append(sets, s.set)
 	}
 	sets = append(sets,
@@ -142,7 +149,7 @@ func (r *Runner) checkLockdown(ctx context.Context) error {
 		"lock_configuration": "true",
 		"threads":            strconv.Itoa(r.limits.Threads),
 	}
-	for _, s := range lockdown {
+	for _, s := range lockdown() {
 		if s.want != "" {
 			want[s.name] = strings.ToLower(s.want)
 		}
@@ -230,7 +237,7 @@ func (r *Runner) Run(ctx context.Context, query string, args ...any) (Answer, er
 func (r *Runner) oneSelect(ctx context.Context, query string) error {
 	var out string
 	if err := r.conn.QueryRowContext(ctx, `SELECT json_serialize_sql(?)::VARCHAR`, query).Scan(&out); err != nil {
-		return fmt.Errorf("query: parse: %w", err)
+		return fmt.Errorf("query: parse: %w", errors.Join(err, ctx.Err()))
 	}
 	return parsedOneSelect(out)
 }
@@ -281,7 +288,7 @@ func checkName(path string) error {
 			return fmt.Errorf("%w: it holds a control character", ErrName)
 		case strings.ContainsRune("?#%'\"`;", c):
 			return fmt.Errorf("%w: it holds %q", ErrName, c)
-		case c == ':' && !(i == 1 && isLetter(path[0])):
+		case c == ':' && (i != 1 || !isLetter(path[0])):
 			return fmt.Errorf("%w: it holds a ':' that is no drive letter's", ErrName)
 		}
 	}

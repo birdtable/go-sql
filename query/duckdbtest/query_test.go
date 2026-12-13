@@ -18,7 +18,9 @@ import (
 )
 
 // limits are the runner's limits in these tests but where one says.
-var limits = query.Limits{Rows: 100, Timeout: time.Minute, Memory: 256 << 20, Threads: 1}
+func limits() query.Limits {
+	return query.Limits{Rows: 100, Timeout: time.Minute, Memory: 256 << 20, Threads: 1}
+}
 
 // fixture makes a DuckDB file of table t, five rows, and sequence s, and
 // closes it, so the runner opens it alone. It gives the file's path.
@@ -87,7 +89,7 @@ func one(t *testing.T, r *query.Runner, q string, args ...any) any {
 // does, so it went into the text and not in as a bound value.
 func TestRunTakesValuesOnlyAsBoundValues(t *testing.T) {
 	t.Parallel()
-	r := open(t, fixture(t), limits)
+	r := open(t, fixture(t), limits())
 	if got := one(t, r, `SELECT n FROM t WHERE label = ?`, "row 3"); fmt.Sprint(got) != "3" {
 		t.Errorf("label row 3 is n %v, want 3", got)
 	}
@@ -106,7 +108,7 @@ func TestRunTakesValuesOnlyAsBoundValues(t *testing.T) {
 // force on the database the runner answers from.
 func TestOpenLeavesEverySettingLockedDown(t *testing.T) {
 	t.Parallel()
-	r := open(t, fixture(t), limits)
+	r := open(t, fixture(t), limits())
 	for name, want := range map[string]string{
 		// disabled_filesystems reads back empty whatever it holds: the
 		// local file reads of TestEachRefusalChangesNothing hold it.
@@ -138,7 +140,7 @@ func TestEachRefusalChangesNothing(t *testing.T) {
 	}
 	out := filepath.Join(dir, "out.csv")
 	before := sum(t, path)
-	r := open(t, path, limits)
+	r := open(t, path, limits())
 	// says is DuckDB's own refusal, for a query that is one SELECT and so
 	// reaches DuckDB: pinning it shows which lockdown setting refused it.
 	// Where says is empty the runner refuses first, with ErrNotOneSelect.
@@ -197,7 +199,7 @@ func TestEachRefusalChangesNothing(t *testing.T) {
 // handed back cut short as if it were all.
 func TestRunRefusesAnAnswerPastTheRowCap(t *testing.T) {
 	t.Parallel()
-	lim := limits
+	lim := limits()
 	lim.Rows = 4
 	r := open(t, fixture(t), lim)
 	if _, err := r.Run(t.Context(), `SELECT n FROM t`); !errors.Is(err, query.ErrTooManyRows) {
@@ -213,7 +215,7 @@ func TestRunRefusesAnAnswerPastTheRowCap(t *testing.T) {
 // the runner answers nothing after one did.
 func TestRunRefusesAQueryPastTheTimeLimit(t *testing.T) {
 	t.Parallel()
-	lim := limits
+	lim := limits()
 	lim.Timeout = time.Second
 	r := open(t, fixture(t), lim)
 	// One range, streamed into a count: it holds next to no memory, so it
@@ -233,7 +235,7 @@ func TestRunRefusesAQueryPastTheTimeLimit(t *testing.T) {
 func TestOpenRefusesAMissingFileAndMakesNone(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "missing.db")
-	if r, err := query.Open(t.Context(), path, limits); err == nil {
+	if r, err := query.Open(t.Context(), path, limits()); err == nil {
 		t.Error("opened a database that is not there")
 		if err := r.Close(); err != nil {
 			t.Error(err)
@@ -241,5 +243,33 @@ func TestOpenRefusesAMissingFileAndMakesNone(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("Open made %s: %v", path, err)
+	}
+}
+
+// What it costs when this fails: the runner answers from a database the
+// program also holds open to write, so its lockdown is not the database's.
+func TestOpenRefusesAFileOpenToWrite(t *testing.T) {
+	t.Parallel()
+	path := fixture(t)
+	w, err := sql.Open("duckdb", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := w.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := w.PingContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := query.Open(t.Context(), path, limits()); err == nil {
+		t.Error("opened a database the program holds open to write")
+		if err := r.Close(); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := w.ExecContext(t.Context(), `INSERT INTO t VALUES (5, 'row 5')`); err != nil {
+		t.Errorf("the writer after the refused Open: %v", err)
 	}
 }
