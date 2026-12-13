@@ -1,0 +1,53 @@
+# .github/workflows/nightly.yml: the go-lib preset's nightly.
+# What each job does and every setting: birdtable/ci docs/go-nightly.md
+name: nightly
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+# birdtable/ci's standard concurrency block, skein's: a newer run of a drain's ready pull request, or of
+# a pull request labelled ci:full, cancels the older one; no other run is ever cancelled, and each
+# group starts with this file's name. What it reads: birdtable/ci docs/own-ci.md
+concurrency:
+  group: >-
+    ${{ github.event_name != 'pull_request' && format('nightly-{0}', github.run_id)
+    || startsWith(github.head_ref, 'drain-') && (github.event.pull_request.draft != true && github.event.action != 'synchronize' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && format('nightly-{0}', github.ref)
+    || !startsWith(github.head_ref, 'drain-') && contains(github.event.pull_request.labels.*.name, 'ci:full') && format('nightly-ci-full-{0}', github.ref)
+    || format('nightly-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && (startsWith(github.head_ref, 'drain-') || contains(github.event.pull_request.labels.*.name, 'ci:full')) }}
+permissions:
+  contents: read
+  actions: read
+jobs:
+  nightly:
+    uses: birdtable/ci/.github/workflows/go-nightly.yml@df84abe081e3b1c606d3ba2d48bbdd831d1e598a # main
+    with:
+      modules: '[".", "tools/gate"]'
+      fetch-depth: 0
+      vuln-goos: '["darwin", "linux", "windows"]'
+      extra-checks: '[{"task":"ci-databases", "timeout":10, "paths":["**"]}, {"task":"ci-checks", "systems":["ubuntu-latest"], "timeout":10, "paths":["**"]}, {"task":"ci-checks-lint", "systems":["windows-latest"], "timeout":10, "paths":["**"]}, {"task":"ci-checks-gate", "systems":["windows-latest"], "timeout":10, "paths":["**"]}, {"task":"ci-checks-vet", "systems":["windows-latest"], "timeout":10, "paths":["**"]}, {"task":"ci-checks-rest", "systems":["windows-latest"], "timeout":10, "paths":["**"]}]'
+  verdict:
+    if: always()
+    needs: nightly
+    runs-on: ubuntu-latest
+    steps:
+      - uses: birdtable/ci/actions/verdict@df84abe081e3b1c606d3ba2d48bbdd831d1e598a # main
+        with:
+          needs: ${{ toJSON(needs) }}
+          proof: true
+  report:
+    if: always()
+    needs: nightly
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      actions: write
+    steps:
+      # The report writes, so it runs at a full commit, passed again as ref.
+      - uses: birdtable/ci/actions/nightly-report@df84abe081e3b1c606d3ba2d48bbdd831d1e598a # main
+        with:
+          ref: df84abe081e3b1c606d3ba2d48bbdd831d1e598a
+          result: ${{ needs.nightly.result }}
+          moved: ${{ needs.nightly.outputs.moved }}
+          unused-skips: ${{ needs.nightly.outputs.unused-skips }}
+          vuln: ${{ needs.nightly.outputs.vuln }}
