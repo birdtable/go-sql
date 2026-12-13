@@ -1,5 +1,5 @@
-# .github/workflows/nightly.yml: the go-lib preset's nightly.
-# What each job does and every setting: birdtable/ci docs/go-nightly.md
+# .github/workflows/nightly.yml: the go-nightly preset, written by birdtable/ci tools/callers from this file's
+# earlier jobs. What each job does and every setting: birdtable/ci docs/go-nightly.md
 name: nightly
 on:
   schedule:
@@ -20,7 +20,7 @@ permissions:
   actions: read
 jobs:
   nightly:
-    uses: birdtable/ci/.github/workflows/go-nightly.yml@df84abe081e3b1c606d3ba2d48bbdd831d1e598a # main
+    uses: birdtable/ci/.github/workflows/go-nightly.yml@e4c23e22d7999b6abb0f7abe73446f3263454941 # main
     with:
       modules: '[".", "tools/gate"]'
       fetch-depth: 0
@@ -31,7 +31,7 @@ jobs:
     needs: nightly
     runs-on: ubuntu-latest
     steps:
-      - uses: birdtable/ci/actions/verdict@df84abe081e3b1c606d3ba2d48bbdd831d1e598a # main
+      - uses: birdtable/ci/actions/verdict@e4c23e22d7999b6abb0f7abe73446f3263454941 # main
         with:
           needs: ${{ toJSON(needs) }}
           proof: true
@@ -44,9 +44,9 @@ jobs:
       actions: write
     steps:
       # The report writes, so it runs at a full commit, passed again as ref.
-      - uses: birdtable/ci/actions/nightly-report@df84abe081e3b1c606d3ba2d48bbdd831d1e598a # main
+      - uses: birdtable/ci/actions/nightly-report@e4c23e22d7999b6abb0f7abe73446f3263454941 # main
         with:
-          ref: df84abe081e3b1c606d3ba2d48bbdd831d1e598a
+          ref: e4c23e22d7999b6abb0f7abe73446f3263454941
           result: ${{ needs.nightly.result }}
           moved: ${{ needs.nightly.outputs.moved }}
           unused-skips: ${{ needs.nightly.outputs.unused-skips }}

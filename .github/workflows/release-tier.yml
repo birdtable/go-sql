@@ -23,7 +23,7 @@ permissions:
   actions: read
 jobs:
   proof:
-    uses: birdtable/ci/.github/workflows/go-release-proof.yml@df84abe081e3b1c606d3ba2d48bbdd831d1e598a # main
+    uses: birdtable/ci/.github/workflows/go-release-proof.yml@e4c23e22d7999b6abb0f7abe73446f3263454941 # main
     with:
       tag-sha: ${{ inputs.sha }}
       workflow-paths: '[".github/workflows/test.yml"]'
@@ -34,3 +34,4 @@ jobs:
       # The whole history and its tags: api compares the tree with its last tag, and secrets scans every commit.
       extra-checks-history: 'true'
       extra-checks: '[{"task":"release", "systems":["ubuntu-latest", "windows-latest", "macos-latest"], "timeout":35}, {"task":"ci-databases", "systems":["ubuntu-latest"], "timeout":30}, {"task":"ci-duckdb", "systems":["macos-latest"], "timeout":30}]'
+      proof-sources: 'batch,push,nightly,merge_group,label'
