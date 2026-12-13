@@ -81,6 +81,8 @@ make each write safe to repeat.
   `View` and `RenderViews`, and `Check` and `Checks`.
 - [`migrate`](https://pkg.go.dev/github.com/birdtable/go-sql/migrate): `Run`, `Step`, `Table` and
   `ErrNewer`.
+- [`load`](https://pkg.go.dev/github.com/birdtable/go-sql/load): `Lines`, `ErrUnknownColumn`,
+  `ErrMissingColumn` and `ErrColumnType`.
 
 ```go
 statements, err := ddl.Render(ddl.SQLite, []ddl.Table{{
@@ -102,7 +104,8 @@ err := migrate.Run(ctx, w, ddl.SQLite, []migrate.Step{
 ```
 
 `write` is built on the standard library's `database/sql`, and `ddl` on the standard library alone.
-The one module `go.mod` requires directly,
+`load` reads JSON lines with [go-files](https://pkg.go.dev/github.com/birdtable/go-files/jsonl)'
+`jsonl`, one of the two modules `go.mod` requires directly. The other,
 [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite), is the database the tests run against;
 the library doesn't import it.
 
