@@ -259,6 +259,7 @@ linters:
           allow:
             - $gostd
             - github.com/birdtable/go-sql/query$
+            - github.com/duckdb/duckdb-go/v2$
         layers-load:
           files: ["**/load/*.go", "!$test"]
           list-mode: strict
