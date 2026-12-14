@@ -81,6 +81,10 @@ make each write safe to repeat.
   `View` and `RenderViews`, and `Check` and `Checks`.
 - [`migrate`](https://pkg.go.dev/github.com/birdtable/go-sql/migrate): `Run`, `Step`, `Table` and
   `ErrNewer`.
+- [`query`](https://pkg.go.dev/github.com/birdtable/go-sql/query): `Open`, `Runner.Run`,
+  `Runner.Close`, `Limits`, `Answer` and its errors. It answers one SELECT from a DuckDB file opened
+  read only and locked down by DuckDB's own settings, under a time limit and a row cap. The program
+  registers duckdb-go, which needs cgo; `query` imports no driver.
 - [`load`](https://pkg.go.dev/github.com/birdtable/go-sql/load): `Lines`, `ErrUnknownColumn`,
   `ErrMissingColumn` and `ErrColumnType`.
 

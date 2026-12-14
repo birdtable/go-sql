@@ -1,0 +1,276 @@
+package duckdbtest
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	_ "github.com/duckdb/duckdb-go/v2"
+
+	"github.com/birdtable/go-sql/query"
+)
+
+// limits are the runner's limits in these tests but where one says.
+func limits() query.Limits {
+	return query.Limits{Rows: 100, Timeout: time.Minute, Memory: 256 << 20, Threads: 1}
+}
+
+// fixture makes a DuckDB file of table t, five rows, and sequence s, and
+// closes it, so the runner opens it alone. It gives the file's path.
+func fixture(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "fixture.db")
+	db, err := sql.Open("duckdb", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{
+		`CREATE TABLE t (n INTEGER, label VARCHAR)`,
+		`INSERT INTO t SELECT i, 'row ' || i FROM range(5) r(i)`,
+		`CREATE SEQUENCE s`,
+		`CHECKPOINT`,
+	} {
+		if _, err := db.ExecContext(t.Context(), s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// open is the runner on path with lim, closed when the test ends.
+func open(t *testing.T, path string, lim query.Limits) *query.Runner {
+	t.Helper()
+	r, err := query.Open(t.Context(), path, lim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := r.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return r
+}
+
+// sum is the sha256 of the file at path.
+func sum(t *testing.T, path string) [sha256.Size]byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sha256.Sum256(b)
+}
+
+// one is the single value of r's answer to q.
+func one(t *testing.T, r *query.Runner, q string, args ...any) any {
+	t.Helper()
+	a, err := r.Run(t.Context(), q, args...)
+	if err != nil {
+		t.Fatalf("%s: %v", q, err)
+	}
+	if len(a.Rows) != 1 || len(a.Rows[0]) != 1 {
+		t.Fatalf("%s: %d rows, want one value", q, len(a.Rows))
+	}
+	return a.Rows[0][0]
+}
+
+// What it costs when this fails: a hostile value changes what the query
+// does, so it went into the text and not in as a bound value.
+func TestRunTakesValuesOnlyAsBoundValues(t *testing.T) {
+	t.Parallel()
+	r := open(t, fixture(t), limits())
+	if got := one(t, r, `SELECT n FROM t WHERE label = ?`, "row 3"); fmt.Sprint(got) != "3" {
+		t.Errorf("label row 3 is n %v, want 3", got)
+	}
+	for _, hostile := range []string{"row 3' OR '1'='1", "row 3'; DELETE FROM t; --", "row 3\n; SELECT 1", `row 3" --`} {
+		a, err := r.Run(t.Context(), `SELECT n FROM t WHERE label = ?`, hostile)
+		if err != nil || len(a.Rows) != 0 {
+			t.Errorf("label %q: %d rows (%v), want none", hostile, len(a.Rows), err)
+		}
+		if got := one(t, r, `SELECT ? AS v`, hostile); fmt.Sprint(got) != hostile {
+			t.Errorf("value %q came back as %q", hostile, got)
+		}
+	}
+}
+
+// What it costs when this fails: one of DuckDB's lockdown settings is not in
+// force on the database the runner answers from.
+func TestOpenLeavesEverySettingLockedDown(t *testing.T) {
+	t.Parallel()
+	r := open(t, fixture(t), limits())
+	for name, want := range map[string]string{
+		// disabled_filesystems reads back empty whatever it holds: the
+		// local file reads of TestEachRefusalChangesNothing hold it.
+		"access_mode":                  "read_only",
+		"enable_external_access":       "false",
+		"autoload_known_extensions":    "false",
+		"autoinstall_known_extensions": "false",
+		"allow_community_extensions":   "false",
+		"allow_unsigned_extensions":    "false",
+		"threads":                      "1",
+		"lock_configuration":           "true",
+	} {
+		got := one(t, r, `SELECT value FROM duckdb_settings() WHERE name = ?`, name)
+		if s, _ := got.(string); strings.ToLower(s) != want {
+			t.Errorf("%s is %v, want %s", name, got, want)
+		}
+	}
+}
+
+// What it costs when this fails: a query the runner should refuse wrote to
+// the database, read a file or the network, loaded an extension or changed
+// a setting.
+func TestEachRefusalChangesNothing(t *testing.T) {
+	t.Parallel()
+	path := fixture(t)
+	dir := filepath.Dir(path)
+	csv := filepath.Join(dir, "outside.csv")
+	if err := os.WriteFile(csv, []byte("a\n1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "out.csv")
+	before := sum(t, path)
+	r := open(t, path, limits())
+	// says is DuckDB's own refusal, for a query that is one SELECT and so
+	// reaches DuckDB: pinning it shows which lockdown setting refused it.
+	// Where says is empty the runner refuses first, with ErrNotOneSelect.
+	for _, c := range []struct{ why, q, says string }{
+		{"a write", `INSERT INTO t VALUES (9, 'nine')`, ""},
+		{"a write", `UPDATE t SET n = 9`, ""},
+		{"a write in a SELECT", `SELECT nextval('s')`, "attached in read-only mode"},
+		{"a file read", `SELECT * FROM read_csv('` + csv + `')`, "LocalFileSystem has been disabled"},
+		{"a file write", `COPY t TO '` + out + `'`, ""},
+		// No httpfs is loaded or loadable, so DuckDB takes the URL for a
+		// local path, which the disabled LocalFileSystem refuses.
+		{"a network read", `SELECT * FROM read_csv('https://example.com/a.csv')`, "LocalFileSystem has been disabled"},
+		// getenv is the DuckDB shell's alone: should the library gain it,
+		// this goes red, and the environment's secrets want a refusal.
+		{"an environment read", `SELECT getenv('HOME')`, "getenv does not exist"},
+		{"an extension load", `LOAD httpfs`, ""},
+		{"an extension install", `INSTALL httpfs`, ""},
+		{"an extension autoload", `SELECT * FROM sqlite_scan('` + path + `', 't')`, `"sqlite_scan" is not in the catalog`},
+		{"a settings change", `SET threads = 4`, ""},
+		{"a settings change", `RESET threads`, ""},
+		{"a settings change", `PRAGMA threads = 4`, ""},
+		{"an attach", `ATTACH ':memory:' AS m`, ""},
+		{"a second statement", `SELECT 1; SELECT 2`, ""},
+		{"a second statement", `SELECT 1; DELETE FROM t`, ""},
+		{"a second statement", `DELETE FROM t; SELECT 1`, ""},
+		{"no statement", ``, ""},
+	} {
+		_, err := r.Run(t.Context(), c.q)
+		switch {
+		case err == nil:
+			t.Errorf("%s, %q: answered, want refused", c.why, c.q)
+		case c.says == "" && !errors.Is(err, query.ErrNotOneSelect):
+			t.Errorf("%s, %q: %v, want ErrNotOneSelect", c.why, c.q, err)
+		case c.says != "" && !strings.Contains(err.Error(), c.says):
+			t.Errorf("%s, %q: %v, want DuckDB's %q", c.why, c.q, err, c.says)
+		}
+	}
+	if got := one(t, r, `SELECT count(*) FROM t`); fmt.Sprint(got) != "5" {
+		t.Errorf("t holds %v rows, want 5", got)
+	}
+	if got := one(t, r, `SELECT current_setting('threads')`); fmt.Sprint(got) != "1" {
+		t.Errorf("threads is %v, want 1", got)
+	}
+	if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("COPY made %s: %v", out, err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if sum(t, path) != before {
+		t.Error("the database file changed")
+	}
+}
+
+// What it costs when this fails: an answer past the cap is read whole, or
+// handed back cut short as if it were all.
+func TestRunRefusesAnAnswerPastTheRowCap(t *testing.T) {
+	t.Parallel()
+	lim := limits()
+	lim.Rows = 4
+	r := open(t, fixture(t), lim)
+	if _, err := r.Run(t.Context(), `SELECT n FROM t`); !errors.Is(err, query.ErrTooManyRows) {
+		t.Errorf("five rows past a cap of four: %v, want ErrTooManyRows", err)
+	}
+	a, err := r.Run(t.Context(), `SELECT n FROM t ORDER BY n LIMIT 4`)
+	if err != nil || len(a.Rows) != 4 || len(a.Columns) != 1 || a.Columns[0] != "n" {
+		t.Errorf("four rows at a cap of four: %d rows of %v (%v)", len(a.Rows), a.Columns, err)
+	}
+}
+
+// What it costs when this fails: a query runs on past the time limit, or
+// the runner answers nothing after one did.
+func TestRunRefusesAQueryPastTheTimeLimit(t *testing.T) {
+	t.Parallel()
+	lim := limits()
+	lim.Timeout = time.Second
+	r := open(t, fixture(t), lim)
+	// One range, streamed into a count: it holds next to no memory, so it
+	// runs until it is stopped. A cross join would spill past memory_limit
+	// and be refused at the disabled LocalFileSystem first.
+	_, err := r.Run(t.Context(), `SELECT count(*) FROM range(9223372036854775807)`)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("an endless query: %v, want context.DeadlineExceeded", err)
+	}
+	if got := one(t, r, `SELECT count(*) FROM t`); fmt.Sprint(got) != "5" {
+		t.Errorf("after the timeout t holds %v rows, want 5", got)
+	}
+}
+
+// What it costs when this fails: Open of a path with no database makes one,
+// or answers from an empty one.
+func TestOpenRefusesAMissingFileAndMakesNone(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "missing.db")
+	if r, err := query.Open(t.Context(), path, limits()); err == nil {
+		t.Error("opened a database that is not there")
+		if err := r.Close(); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Open made %s: %v", path, err)
+	}
+}
+
+// What it costs when this fails: the runner answers from a database the
+// program also holds open to write, so its lockdown is not the database's.
+func TestOpenRefusesAFileOpenToWrite(t *testing.T) {
+	t.Parallel()
+	path := fixture(t)
+	w, err := sql.Open("duckdb", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := w.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := w.PingContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := query.Open(t.Context(), path, limits()); err == nil {
+		t.Error("opened a database the program holds open to write")
+		if err := r.Close(); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := w.ExecContext(t.Context(), `INSERT INTO t VALUES (5, 'row 5')`); err != nil {
+		t.Errorf("the writer after the refused Open: %v", err)
+	}
+}
