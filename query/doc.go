@@ -22,6 +22,11 @@
 // second line under both. The check reads what a DuckDB wrote; against a
 // file made by hand, the lockdown is the line.
 //
+// [OneSelect] makes the one-statement check and the refusal by name alone,
+// as Run makes them, for a program that vets a query, a view's SELECT or a
+// scalar macro's body before it makes one. It parses in an in-memory
+// database of its own, locked down as Open locks a file but for read only.
+//
 // It promises, where duckdb-go builds (Linux, macOS and Windows on amd64,
 // Linux and macOS on arm64):
 //

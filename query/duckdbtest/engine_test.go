@@ -117,6 +117,9 @@ func TestRunRefusesLoggingCheckpointAndSQLTextFunctionsByName(t *testing.T) {
 		if a, err := r.Run(t.Context(), q); !errors.Is(err, query.ErrNotOneSelect) {
 			t.Errorf("%s: %v (%v), want ErrNotOneSelect", q, a.Rows, err)
 		}
+		if err := query.OneSelect(t.Context(), q); !errors.Is(err, query.ErrNotOneSelect) {
+			t.Errorf("%s: OneSelect gives %v, want ErrNotOneSelect", q, err)
+		}
 	}
 	one(t, r, `SELECT 42`)
 	a, err := r.Run(t.Context(), `SELECT count(*) FROM duckdb_logs`)
