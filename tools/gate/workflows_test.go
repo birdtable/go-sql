@@ -99,9 +99,20 @@ func TestTheMacOSLegRunsTheDuckDBStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"ddl/duckdbtest", "migrate/duckdbtest", `go -C "$module" test`} {
+	for _, want := range []string{"ddl/duckdbtest", "migrate/duckdbtest", "query/duckdbtest", `go -C "$module" test`} {
 		if !strings.Contains(string(b), want) {
-			t.Errorf("%s does not hold %s: the DuckDB step tests less than both modules", script, want)
+			t.Errorf("%s does not hold %s: the DuckDB step tests less than the three modules", script, want)
 		}
+	}
+	const windows = ".github/duckdb-windows.sh"
+	if legs["windows-latest"] != windows {
+		t.Errorf("test.yml's ci job's leg-script runs %q on windows-latest, not %s: query's promise of Windows goes untested", legs["windows-latest"], windows)
+	}
+	w, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(windows)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(w), "go -C query/duckdbtest test") {
+		t.Errorf("%s does not test query/duckdbtest", windows)
 	}
 }

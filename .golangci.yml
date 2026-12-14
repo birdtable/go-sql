@@ -235,6 +235,31 @@ linters:
             - github.com/birdtable/go-sql/write$
             - github.com/birdtable/go-sql/migrate$
             - github.com/duckdb/duckdb-go/v2$
+        layers-query:
+          files: ["**/query/*.go", "!$test"]
+          list-mode: strict
+          allow:
+            - $gostd
+        layers-query-tests:
+          files: ["**/query/*_test.go"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/birdtable/go-sql/query$
+        layers-query/duckdbtest:
+          files: ["**/query/duckdbtest/*.go", "!$test"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/birdtable/go-sql/query$
+            - github.com/duckdb/duckdb-go/v2$
+        layers-query/duckdbtest-tests:
+          files: ["**/query/duckdbtest/*_test.go"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/birdtable/go-sql/query$
+            - github.com/duckdb/duckdb-go/v2$
         layers-no-row:
           files:
             - "$all"
@@ -243,6 +268,8 @@ linters:
             - "!**/ddl/duckdbtest/*.go"
             - "!**/migrate/*.go"
             - "!**/migrate/duckdbtest/*.go"
+            - "!**/query/*.go"
+            - "!**/query/duckdbtest/*.go"
           deny:
             - pkg: github.com/birdtable/go-sql$
               desc: "a package with no row in layers.yaml imports nothing of the module"
@@ -520,5 +547,10 @@ linters:
       # go.layout.3: migrate/duckdbtest is a test module of its own for the same reason, and its
       # replace to ../.. gives it this tree's migrate, write and ddl to test. Nothing imports it.
       - path: ^migrate/duckdbtest/go\.mod$
+        linters: [gomoddirectives]
+        text: "local replacement are not allowed: github\\.com/birdtable/go-sql$"
+      # go.layout.3: query/duckdbtest is a test module of its own for the same reason, and its
+      # replace to ../.. gives it this tree's query to test. Nothing imports it.
+      - path: ^query/duckdbtest/go\.mod$
         linters: [gomoddirectives]
         text: "local replacement are not allowed: github\\.com/birdtable/go-sql$"
