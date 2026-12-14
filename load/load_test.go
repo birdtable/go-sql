@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/birdtable/go-files/jsonl"
-	_ "modernc.org/sqlite"
+	moderncsqlite "modernc.org/sqlite"
 
 	"github.com/birdtable/go-sql/ddl"
 	"github.com/birdtable/go-sql/load"
@@ -151,7 +151,6 @@ func TestLinesRefusesABadLineAndNamesIt(t *testing.T) {
 		"a duplicate member":                 {`{"label":"a","label":"b"}`, jsonl.ErrDuplicateName},
 		"a blank line":                       {``, jsonl.ErrBlankLine},
 		"a line that is no object":           {`["label"]`, jsonl.ErrNotObject},
-		"a row the database refuses":         {`{"label":"first"}`, nil},
 	}
 	table := every()
 	doc := "'{}'"
@@ -169,13 +168,8 @@ func TestLinesRefusesABadLineAndNamesIt(t *testing.T) {
 			if n != 0 || !errors.As(err, &line) || line.Line != 2 {
 				t.Fatalf("Lines = %d, %v, want 0 and a *jsonl.LineError on line 2", n, err)
 			}
-			if c.want != nil && !errors.Is(err, c.want) {
+			if !errors.Is(err, c.want) {
 				t.Errorf("Lines = %v, want %v", err, c.want)
-			}
-			for _, sentinel := range []error{load.ErrUnknownColumn, load.ErrMissingColumn, load.ErrColumnType} {
-				if c.want == nil && errors.Is(err, sentinel) {
-					t.Errorf("Lines = %v, want the database's error, not %v", err, sentinel)
-				}
 			}
 			if strings.Contains(err.Error(), "secret") {
 				t.Errorf("Lines = %v, which says what the line holds", err)
@@ -262,18 +256,106 @@ func TestLinesWritesEachDialectsStatement(t *testing.T) {
 	}
 }
 
+func TestLinesPassesOnTheDatabasesRefusalOnItsLine(t *testing.T) {
+	t.Parallel()
+	_, tx := sqlite(t, every())
+	data := `{"label":"secret 1"}` + "\n" + `{"label":"secret 1"}` + "\n" + `{"label":"b"}` + "\n"
+	n, err := load.Lines(t.Context(), tx, ddl.SQLite, every(), []byte(data))
+	if _, ok := err.(*jsonl.LineError); !ok { //nolint:errorlint // the error is a *jsonl.LineError itself, as ruled, not one wrapped
+		t.Errorf("Lines = %T, want a *jsonl.LineError", err)
+	}
+	var line *jsonl.LineError
+	if n != 0 || !errors.As(err, &line) || line.Line != 2 {
+		t.Fatalf("Lines = %d, %v, want 0 and a *jsonl.LineError on line 2", n, err)
+	}
+	var driverErr *moderncsqlite.Error
+	if !errors.As(err, &driverErr) || !errors.Is(line.Err, driverErr) {
+		t.Errorf("Lines = %v (%T), want the driver's *sqlite.Error as it gave it", err, line.Err)
+	}
+	for _, sentinel := range []error{load.ErrUnknownColumn, load.ErrMissingColumn, load.ErrColumnType} {
+		if errors.Is(err, sentinel) {
+			t.Errorf("Lines = %v, want the database's error, not %v", err, sentinel)
+		}
+	}
+}
+
+func TestLinesLoadsLinesThatAlternateTwoSetsOfColumns(t *testing.T) {
+	t.Parallel()
+	_, tx := sqlite(t, every())
+	data := `{"label":"a","n":1}` + "\n" + `{"label":"b","r":2.5}` + "\n" + `{"label":"c","n":3}` + "\n" + `{"label":"d","r":4.5}` + "\n"
+	if n, err := load.Lines(t.Context(), tx, ddl.SQLite, every(), []byte(data)); err != nil || n != 4 {
+		t.Fatalf("Lines = %d, %v, want 4 rows", n, err)
+	}
+	rows, err := tx.QueryContext(t.Context(), `SELECT label || '|' || coalesce(n, '-') || '|' || coalesce(r, '-') FROM "rows" ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var got []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, s)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"a|1|-", "b|-|2.5", "c|3|-", "d|-|4.5"}; strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("rows = %q, want %q", got, want)
+	}
+}
+
+func TestLinesHoldsOneStatementOpen(t *testing.T) {
+	t.Parallel()
+	members := []string{`"n":1`, `"r":1.5`, `"ok":true`, `"took":"1s"`, `"tags":[]`, `"doc":{}`}
+	var data strings.Builder
+	for i := range 40 {
+		line := []string{fmt.Sprintf(`"label":"l%d"`, i)}
+		for b, m := range members {
+			if i&(1<<b) != 0 {
+				line = append(line, m)
+			}
+		}
+		data.WriteString("{" + strings.Join(line, ",") + "}\n")
+	}
+	rec := &recorder{}
+	db := sql.OpenDB(rec)
+	t.Cleanup(func() { _ = db.Close() })
+	tx, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if n, err := load.Lines(t.Context(), tx, ddl.Postgres, every(), []byte(data.String())); err != nil || n != 40 {
+		t.Fatalf("Lines = %d, %v, want 40 rows", n, err)
+	}
+	if rec.most != 1 || rec.open != 0 {
+		t.Errorf("Lines held %d statements open at most and left %d open, want 1 and 0", rec.most, rec.open)
+	}
+}
+
 // recorder is a database/sql driver that runs nothing and keeps each
-// statement it executes with its arguments.
-type recorder struct{ execs []string }
+// statement it executes with its arguments, and how many it held prepared
+// at most.
+type recorder struct {
+	execs      []string
+	open, most int
+}
 
 func (r *recorder) Connect(context.Context) (driver.Conn, error) { return conn{r}, nil }
 func (r *recorder) Driver() driver.Driver                        { return nil }
 
 type conn struct{ r *recorder }
 
-func (c conn) Prepare(query string) (driver.Stmt, error) { return stmt{c.r, query}, nil }
-func (conn) Close() error                                { return nil }
-func (conn) Begin() (driver.Tx, error)                   { return tx{}, nil }
+func (c conn) Prepare(query string) (driver.Stmt, error) {
+	c.r.open++
+	c.r.most = max(c.r.most, c.r.open)
+	return stmt{c.r, query}, nil
+}
+func (conn) Close() error              { return nil }
+func (conn) Begin() (driver.Tx, error) { return tx{}, nil }
 
 type tx struct{}
 
@@ -285,7 +367,10 @@ type stmt struct {
 	query string
 }
 
-func (stmt) Close() error  { return nil }
+func (s stmt) Close() error {
+	s.r.open--
+	return nil
+}
 func (stmt) NumInput() int { return -1 }
 func (s stmt) Exec(args []driver.Value) (driver.Result, error) {
 	s.r.execs = append(s.r.execs, fmt.Sprintf("%s %v", s.query, args))

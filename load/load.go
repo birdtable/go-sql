@@ -17,6 +17,19 @@
 // for that line's row. Nothing is inserted after it, and the caller rolls
 // the transaction back, so nothing of the call is kept.
 //
+// This package's own refusals, ErrUnknownColumn, ErrMissingColumn and
+// ErrColumnType, hold no value of the line, and each names its column. A
+// member that names no column is named in its error, quoted and cut to its
+// first 64 characters, since the name is what says which member is wrong.
+// The database's refusal is passed on as the driver gives it, since a
+// caller needs its constraint and column, and it may quote the line's
+// values: PostgreSQL's does. Where a line's values or member names are
+// secret, its errors are not to be logged.
+//
+// Lines holds one prepared INSERT open in the transaction at a time, for
+// the set of columns the last line named, and prepares a new one when a
+// line names another set, so the data cannot choose how many stay open.
+//
 // # Kinds
 //
 // Each column's ddl.Type takes one JSON kind, and a Nullable column also
@@ -96,7 +109,7 @@ func Lines(ctx context.Context, tx *sql.Tx, d ddl.Dialect, t ddl.Table, data []b
 	if _, err := ddl.Render(d, []ddl.Table{t}); err != nil {
 		return 0, fmt.Errorf("load: %w", err)
 	}
-	ins := inserter{d: d, t: t, tx: tx, stmts: map[string]*sql.Stmt{}}
+	ins := inserter{d: d, t: t, tx: tx}
 	n, err := ins.lines(ctx, data)
 	closed := ins.close()
 	switch {
@@ -108,12 +121,16 @@ func Lines(ctx context.Context, tx *sql.Tx, d ddl.Dialect, t ddl.Table, data []b
 	return n, nil
 }
 
-// inserter keeps one prepared INSERT for each set of columns a line names.
+// inserter holds one prepared INSERT, stmt, for the set of columns whose
+// names make key, and no other, so lines naming many sets open no more
+// than one in the caller's transaction, which on PostgreSQL holds it on
+// the server.
 type inserter struct {
-	d     ddl.Dialect
-	t     ddl.Table
-	tx    *sql.Tx
-	stmts map[string]*sql.Stmt
+	d    ddl.Dialect
+	t    ddl.Table
+	tx   *sql.Tx
+	key  string
+	stmt *sql.Stmt
 }
 
 // lines inserts each line of data, stopping at the first that fails.
@@ -134,12 +151,14 @@ func (ins *inserter) lines(ctx context.Context, data []byte) (int, error) {
 	}
 }
 
+// close closes the statement held, if there is one.
 func (ins *inserter) close() error {
-	var errs []error
-	for _, s := range ins.stmts {
-		errs = append(errs, s.Close())
+	if ins.stmt == nil {
+		return nil
 	}
-	return errors.Join(errs...)
+	err := ins.stmt.Close()
+	ins.stmt = nil
+	return err
 }
 
 // insert makes line one row of the table.
@@ -176,16 +195,24 @@ func (ins *inserter) insert(ctx context.Context, line map[string]jsontext.Value)
 		cols = append(cols, c)
 		args = append(args, v)
 	}
-	stmt, ok := ins.stmts[key.String()]
-	if !ok {
-		var err error
-		stmt, err = ins.tx.PrepareContext(ctx, statement(ins.d, ins.t.Name, cols))
+	return ins.exec(ctx, key.String(), cols, args)
+}
+
+// exec runs the INSERT into cols, whose names make key, with args: the
+// statement held when it is key's, or else one prepared now, after the one
+// held is closed.
+func (ins *inserter) exec(ctx context.Context, key string, cols []ddl.Column, args []any) error {
+	if ins.stmt == nil || ins.key != key {
+		if err := ins.close(); err != nil {
+			return err
+		}
+		stmt, err := ins.tx.PrepareContext(ctx, statement(ins.d, ins.t.Name, cols))
 		if err != nil {
 			return err
 		}
-		ins.stmts[key.String()] = stmt
+		ins.key, ins.stmt = key, stmt
 	}
-	_, err := stmt.ExecContext(ctx, args...)
+	_, err := ins.stmt.ExecContext(ctx, args...)
 	return err
 }
 
