@@ -21,14 +21,20 @@
 // ErrColumnType, hold no value of the line, and each names its column. A
 // member that names no column is named in its error, quoted and cut to its
 // first 64 characters, since the name is what says which member is wrong.
-// The database's refusal is passed on as the driver gives it, since a
-// caller needs its constraint and column, and it may quote the line's
+// The others may quote the line. jsonl's pass on the JSON decoder's error,
+// which may name a member and its path, and so part of a json column's
+// value. The database's refusal is passed on as the driver gives it, since
+// a caller needs its constraint and column, and it may quote the line's
 // values: PostgreSQL's does. Where a line's values or member names are
 // secret, its errors are not to be logged.
 //
 // Lines holds one prepared INSERT open in the transaction at a time, for
 // the set of columns the last line named, and prepares a new one when a
-// line names another set, so the data cannot choose how many stay open.
+// line names another set, so the data cannot choose how many stay open. A
+// statement closed stays on the transaction's list until it commits or
+// rolls back, as database/sql keeps it: a few hundred bytes for each change
+// of the set of columns, which the data's size bounds and the end of the
+// transaction frees.
 //
 // # Kinds
 //
