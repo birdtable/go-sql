@@ -76,6 +76,9 @@ type Runner struct {
 	limits Limits
 	mu     sync.Mutex
 	closed bool
+	// inMemory is a Runner OneSelect opened on an in-memory database, which
+	// DuckDB holds read-write: checkLockdown reads back all but access_mode.
+	inMemory bool
 }
 
 // driverName is the database/sql name the program registers DuckDB's driver
@@ -85,8 +88,18 @@ const driverName = "duckdb"
 // openSettings are the settings DuckDB holds while it opens the file, before
 // any SET: read only, and no extension loaded, installed or unsigned, so the
 // file's own first bytes cannot bring one in.
-const openSettings = "access_mode=READ_ONLY&autoload_known_extensions=false&autoinstall_known_extensions=false" +
+const openSettings = "access_mode=READ_ONLY&" + parseSettings
+
+// parseSettings are openSettings except read only, which DuckDB refuses for an
+// in-memory database: the settings of the database OneSelect parses in.
+const parseSettings = "autoload_known_extensions=false&autoinstall_known_extensions=false" +
 	"&allow_unsigned_extensions=false&enable_external_access=false"
+
+// parseLimits are the limits of the database OneSelect parses in. Rows and
+// Bytes go unused: nothing of the query is run.
+func parseLimits() Limits {
+	return Limits{Rows: 1, Bytes: DefaultBytes, Timeout: 10 * time.Second, Memory: 64 << 20, Threads: 1}
+}
 
 // A setting is one line of the lockdown: the SET that makes it, and the
 // value duckdb_settings() reads back for name, or "" for a setting DuckDB
@@ -254,10 +267,12 @@ func (r *Runner) lockDown(ctx context.Context) error {
 // holds it, and refuses with ErrLockdown one that is not as set.
 func (r *Runner) checkLockdown(ctx context.Context) error {
 	want := map[string]string{
-		"access_mode":               "read_only",
 		"allow_unsigned_extensions": "false",
 		"lock_configuration":        "true",
 		"threads":                   strconv.Itoa(r.limits.Threads),
+	}
+	if !r.inMemory {
+		want["access_mode"] = "read_only"
 	}
 	for _, s := range lockdown() {
 		if s.want != "" {
@@ -425,6 +440,43 @@ func sizeOfKnown(rv reflect.Value) (int64, bool) {
 		}
 	}
 	return 0, false
+}
+
+// OneSelect answers nil where DuckDB parses query as exactly one SELECT that
+// calls no function refused by name, and otherwise the error [Runner.Run]
+// refuses it with, ErrNotOneSelect wrapped the same way. It is the check
+// Run makes before it runs a query, and runs nothing of query itself.
+//
+// The parse needs a DuckDB, so each call opens its own in-memory database
+// through the driver the program registers as "duckdb", and closes it
+// before it returns. It touches no file. The database takes [Open]'s
+// lockdown except read only, which DuckDB refuses for an in-memory database:
+// extension autoload, autoinstall and unsigned extensions off and
+// enable_external_access off as it opens, then the same settings as Open in
+// the same order, read back the same way. Its limits are 1 thread and 64
+// MiB of memory, and the call is refused with context.DeadlineExceeded past
+// 10 s, or sooner where ctx says so.
+//
+// To vet a view's definition, pass its SELECT. To vet a scalar macro's
+// body, an expression, pass "SELECT (" + body + ")": a body that closes the
+// parenthesis to add a statement is refused as more than one statement.
+func OneSelect(ctx context.Context, query string) error {
+	db, err := sql.Open(driverName, ":memory:?"+parseSettings)
+	if err != nil {
+		return fmt.Errorf("query: open a database to parse in: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	r := &Runner{db: db, limits: parseLimits(), inMemory: true}
+	ctx, cancel := context.WithTimeout(ctx, r.limits.Timeout)
+	defer cancel()
+	if err := r.lockDown(ctx); err != nil {
+		return errors.Join(err, r.Close())
+	}
+	err = r.oneSelect(ctx, query)
+	if errClose := r.Close(); errClose != nil {
+		return errors.Join(err, errClose)
+	}
+	return err
 }
 
 // oneSelect asks DuckDB's own parser, through json_serialize_sql with the

@@ -178,6 +178,9 @@ func TestEachRefusalChangesNothing(t *testing.T) {
 		case c.says != "" && !strings.Contains(err.Error(), c.says):
 			t.Errorf("%s, %q: %v, want DuckDB's %q", c.why, c.q, err, c.says)
 		}
+		if err := query.OneSelect(t.Context(), c.q); c.says == "" && !errors.Is(err, query.ErrNotOneSelect) {
+			t.Errorf("%s, %q: OneSelect gives %v, want ErrNotOneSelect", c.why, c.q, err)
+		}
 	}
 	if got := one(t, r, `SELECT count(*) FROM t`); fmt.Sprint(got) != "5" {
 		t.Errorf("t holds %v rows, want 5", got)
@@ -272,5 +275,93 @@ func TestOpenRefusesAFileOpenToWrite(t *testing.T) {
 	}
 	if _, err := w.ExecContext(t.Context(), `INSERT INTO t VALUES (5, 'row 5')`); err != nil {
 		t.Errorf("the writer after the refused Open: %v", err)
+	}
+}
+
+// What it costs when this fails: a caller that vets a query with OneSelect
+// is told it is one SELECT where Run would refuse it, or refused where Run
+// would take it, so what it vetted is not what Run checks.
+func TestOneSelectAgreesWithRunOnEveryGuardInput(t *testing.T) {
+	t.Parallel()
+	path := fixture(t)
+	r := open(t, path, limits())
+	qs := []string{
+		`SELECT 42`,
+		`SELECT n, label FROM t WHERE n > ? ORDER BY n`,
+		`WITH c AS (SELECT * FROM t) SELECT count(*) FROM c`,
+		`SELECT nextval('s')`,
+		`SELECT * FROM read_csv('outside.csv')`,
+		`SELECT (n + 1) FROM t`,
+		`INSERT INTO t VALUES (9, 'nine')`,
+		`UPDATE t SET n = 9`,
+		`COPY t TO 'out.csv'`,
+		`LOAD httpfs`,
+		`INSTALL httpfs`,
+		`SET threads = 4`,
+		`RESET threads`,
+		`PRAGMA threads = 4`,
+		`ATTACH ':memory:' AS m`,
+		`SELECT 1; SELECT 2`,
+		`SELECT 1; DELETE FROM t`,
+		`DELETE FROM t; SELECT 1`,
+		`SELECT (1); DELETE FROM t; SELECT (1)`,
+		`SELECT`,
+		`not sql`,
+		``,
+	}
+	for _, name := range refusedByName() {
+		qs = append(qs,
+			`SELECT * FROM `+name+`()`,
+			`SELECT * FROM main.`+strings.ToUpper(name)+`()`,
+			`SELECT (SELECT count(*) FROM `+name+`('SELECT 1'))`,
+		)
+	}
+	for _, q := range qs {
+		_, errRun := r.Run(t.Context(), q, 1)
+		errOne := query.OneSelect(t.Context(), q)
+		refused := errors.Is(errRun, query.ErrNotOneSelect)
+		switch {
+		case refused && errOne == nil:
+			t.Errorf("%q: Run refuses it (%v) and OneSelect takes it", q, errRun)
+		case !refused && errOne != nil:
+			t.Errorf("%q: OneSelect refuses it (%v) and Run does not (%v)", q, errOne, errRun)
+		case refused && errOne.Error() != errRun.Error():
+			t.Errorf("%q: OneSelect gives %q and Run %q, want one error", q, errOne, errRun)
+		}
+	}
+}
+
+// What it costs when this fails: a scalar macro's body, vetted in the wrap
+// OneSelect's doc gives, closes the parenthesis and adds a statement that
+// the macro's CREATE would run.
+func TestOneSelectRefusesAMacroBodyThatAddsAStatement(t *testing.T) {
+	t.Parallel()
+	wrap := func(body string) string { return "SELECT (" + body + ")" }
+	for _, body := range []string{`a + 1`, `CASE WHEN a > 0 THEN 'yes' ELSE 'no' END`, `(SELECT max(n) FROM t)`} {
+		if err := query.OneSelect(t.Context(), wrap(body)); err != nil {
+			t.Errorf("body %q: %v, want it taken", body, err)
+		}
+	}
+	for _, body := range []string{
+		`1); DELETE FROM t; SELECT (1`,
+		`1); SELECT (2`,
+		`1); ATTACH ':memory:' AS m; SELECT (1`,
+		`1); SET threads = 4; --`,
+		`1), (SELECT count(*) FROM query('SELECT 1')`,
+	} {
+		if err := query.OneSelect(t.Context(), wrap(body)); !errors.Is(err, query.ErrNotOneSelect) {
+			t.Errorf("body %q: %v, want ErrNotOneSelect", body, err)
+		}
+	}
+}
+
+// What it costs when this fails: a vet whose caller's deadline has passed
+// opens a database and parses on as if it had none.
+func TestOneSelectStopsAtTheCallersDeadline(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	if err := query.OneSelect(ctx, `SELECT 1`); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("OneSelect past its deadline: %v, want context.DeadlineExceeded", err)
 	}
 }
