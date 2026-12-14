@@ -2,6 +2,7 @@ package ddl_test
 
 import (
 	"database/sql"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -147,5 +148,95 @@ func TestReferencesCountTheRowsWithNoParent(t *testing.T) {
 	run(t, db, `INSERT INTO loans (id, isbn, previous) VALUES ('e', '1', 'z')`)
 	if got := counts(); !slices.Equal(got, []int{3, 2, 1}) {
 		t.Errorf("counts %v, want 3, 2 and 1", got)
+	}
+}
+
+// firsts is the first column of each row query returns, as text, in order.
+func firsts(t *testing.T, db *sql.DB, query string) []string {
+	t.Helper()
+	rows, err := db.QueryContext(t.Context(), query)
+	if err != nil {
+		t.Fatalf("%s: %v", query, err)
+	}
+	defer func() {
+		if err := rows.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	columns, err := rows.Columns()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for rows.Next() {
+		row := make([]any, len(columns))
+		for i := range row {
+			row[i] = new(any)
+		}
+		if err := rows.Scan(row...); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, fmt.Sprint(*row[0].(*any)))
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// What it costs when this fails: a view cannot be made where it was made
+// before, or keeps its old query once its definition changes.
+func TestSQLiteMakesTheViewsAgain(t *testing.T) {
+	t.Parallel()
+	db := made(t, "1")
+	run(t, db, `INSERT INTO authors (name) VALUES ('a'), ('')`)
+	for range 2 {
+		statements, err := ddl.RenderViews(ddl.SQLite, views())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range statements {
+			run(t, db, s)
+		}
+	}
+	if got := firsts(t, db, `SELECT n FROM "order"`); !slices.Equal(got, []string{"1"}) {
+		t.Errorf("the view counts %q, want 1", got)
+	}
+	changed := views()
+	changed[0].Query = `SELECT id, name FROM authors`
+	statements, err := ddl.RenderViews(ddl.SQLite, changed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range statements {
+		run(t, db, s)
+	}
+	if got := firsts(t, db, `SELECT n FROM "order"`); !slices.Equal(got, []string{"2"}) {
+		t.Errorf("the changed view counts %q, want 2", got)
+	}
+}
+
+// What it costs when this fails: a check query passes a row that breaks its
+// rule, or names one that keeps it.
+func TestSQLiteChecksGiveTheRowsThatBreakThem(t *testing.T) {
+	t.Parallel()
+	db := made(t, "0")
+	run(t, db, `INSERT INTO authors (name) VALUES ('a'), ('b')`)
+	run(t, db, `INSERT INTO books (author_id, isbn, "at") VALUES (1, '1', 0)`)
+	run(t, db, `INSERT INTO loans (id, isbn, previous) VALUES ('l1', '1', NULL), ('l2', '1', 'l2'), ('l3', '1', 'l1'), ('l4', '1', 'l1')`)
+	checks, err := ddl.Checks(library())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{
+		"authors.a_book_each":  {"2"},
+		"loans.not_its_own":    {"l2"},
+		"loans.one_after_each": {"l1"},
+	}
+	for _, c := range checks {
+		if got := firsts(t, db, c.Query); !slices.Equal(got, want[c.Name]) {
+			t.Errorf("%s gives %q, want %q", c.Name, got, want[c.Name])
+		}
 	}
 }

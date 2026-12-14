@@ -5,6 +5,8 @@ CREATE TABLE IF NOT EXISTS authors (
   active BOOLEAN DEFAULT true NOT NULL,
   PRIMARY KEY (id)
 );
+COMMENT ON TABLE authors IS 'Who writes the books: one row a person, "a\b" and ''c'' kept as written.';
+COMMENT ON COLUMN authors.name IS 'The name on the cover.';
 CREATE TABLE IF NOT EXISTS books (
   author_id BIGINT NOT NULL,
   isbn VARCHAR NOT NULL CHECK (isbn GLOB '[0-9]*'),
@@ -18,6 +20,7 @@ CREATE TABLE IF NOT EXISTS books (
   extra JSON,
   PRIMARY KEY (author_id, isbn)
 );
+COMMENT ON COLUMN books."order" IS 'Where the book stands on its shelf.';
 CREATE UNIQUE INDEX IF NOT EXISTS books_isbn ON books (isbn);
 CREATE INDEX IF NOT EXISTS books_order_at ON books ("order", "at");
 CREATE TABLE IF NOT EXISTS loans (

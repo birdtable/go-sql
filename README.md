@@ -77,13 +77,16 @@ make each write safe to repeat.
 - [`write`](https://pkg.go.dev/github.com/birdtable/go-sql/write): `New`, `Writer.Do`,
   `Writer.Close`, `Options`, `DefaultMaxBatch` and `ErrClosed`.
 - [`ddl`](https://pkg.go.dev/github.com/birdtable/go-sql/ddl): `Table` and its parts, `Render` for
-  `SQLite`, `Postgres` and `DuckDB`, `Goldens`, `CheckGoldens`, `References` and `RenderJSON`.
+  `SQLite`, `Postgres` and `DuckDB`, `Goldens`, `CheckGoldens`, `References`, `RenderJSON`,
+  `View` and `RenderViews`, and `Check` and `Checks`.
 - [`migrate`](https://pkg.go.dev/github.com/birdtable/go-sql/migrate): `Run`, `Step`, `Table` and
   `ErrNewer`.
 - [`query`](https://pkg.go.dev/github.com/birdtable/go-sql/query): `Open`, `Runner.Run`,
   `Runner.Close`, `Limits`, `Answer` and its errors. It answers one SELECT from a DuckDB file opened
   read only and locked down by DuckDB's own settings, under a time limit and a row cap. The program
   registers duckdb-go, which needs cgo; `query` imports no driver.
+- [`load`](https://pkg.go.dev/github.com/birdtable/go-sql/load): `Lines`, `ErrUnknownColumn`,
+  `ErrMissingColumn` and `ErrColumnType`.
 
 ```go
 statements, err := ddl.Render(ddl.SQLite, []ddl.Table{{
@@ -105,7 +108,8 @@ err := migrate.Run(ctx, w, ddl.SQLite, []migrate.Step{
 ```
 
 `write` is built on the standard library's `database/sql`, and `ddl` on the standard library alone.
-The one module `go.mod` requires directly,
+`load` reads JSON lines with [go-files](https://pkg.go.dev/github.com/birdtable/go-files/jsonl)'
+`jsonl`, one of the two modules `go.mod` requires directly. The other,
 [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite), is the database the tests run against;
 the library doesn't import it.
 

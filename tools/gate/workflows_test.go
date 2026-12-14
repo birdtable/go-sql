@@ -99,9 +99,9 @@ func TestTheMacOSLegRunsTheDuckDBStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"ddl/duckdbtest", "migrate/duckdbtest", "query/duckdbtest", `go -C "$module" test`} {
+	for _, want := range []string{"ddl/duckdbtest", "migrate/duckdbtest", "query/duckdbtest", "load/duckdbtest", `go -C "$module" test`} {
 		if !strings.Contains(string(b), want) {
-			t.Errorf("%s does not hold %s: the DuckDB step tests less than the three modules", script, want)
+			t.Errorf("%s does not hold %s: the DuckDB step tests less than the four modules", script, want)
 		}
 	}
 	const windows = ".github/duckdb-windows.sh"

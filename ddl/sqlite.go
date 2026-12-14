@@ -64,5 +64,11 @@ func (d sqlite) create(t Table, keys []ForeignKey) ([]string, error) {
 	return []string{createTable(d.name(t.Name), lines, options)}, nil
 }
 
+// view drops v and makes it: SQLite cannot replace a view. It keeps no
+// comment.
+func (d sqlite) view(v View, query string) []string {
+	return []string{"DROP VIEW IF EXISTS " + d.name(v.Name) + ";", "CREATE VIEW " + d.name(v.Name) + " AS " + query + ";"}
+}
+
 // alter is nothing: SQLite cannot add a key to a table it has made.
 func (sqlite) alter(Table, []ForeignKey) []string { return nil }

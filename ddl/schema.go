@@ -44,6 +44,10 @@ type Column struct {
 	// Identity says the database numbers the column: the table's whole
 	// primary key, an Integer, with no Default.
 	Identity bool
+	// Comment is what the column holds, in words, "" for none. DuckDB and
+	// PostgreSQL keep it, where a program reads it back as data; SQLite
+	// keeps no comment.
+	Comment string
 }
 
 // An Index is one index over a table's columns, in order.
@@ -71,6 +75,11 @@ type Table struct {
 	PrimaryKey  []string
 	Indexes     []Index
 	ForeignKeys []ForeignKey
+	// Comment is what the table holds, in words, "" for none, kept as a
+	// column's Comment is.
+	Comment string
+	// Checks are the table's named check queries: see [Checks].
+	Checks []Check
 }
 
 // maxName is the longest name PostgreSQL keeps whole.
@@ -122,7 +131,7 @@ func validate(tables []Table) error {
 		for _, ix := range t.Indexes {
 			take(ix.Name)
 		}
-		errs = append(errs, validateColumns(t), validateKeys(t, byName))
+		errs = append(errs, validateColumns(t), validateComments(t), validateKeys(t, byName), validateChecks(t))
 	}
 	return errors.Join(errs...)
 }

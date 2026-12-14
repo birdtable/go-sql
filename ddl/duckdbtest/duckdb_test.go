@@ -3,8 +3,10 @@ package duckdbtest
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -183,5 +185,158 @@ func TestDuckDBReadsStoredMillisecondsAsATime(t *testing.T) {
 	}
 	if after.UnixMilli() != 1234 || before.UnixMilli() != -1 || ms != 1234 {
 		t.Errorf("read %v, %v and %d", after, before, ms)
+	}
+}
+
+// golden is a DuckDB in memory that holds the golden tables, made twice.
+func golden(t *testing.T) *sql.DB {
+	t.Helper()
+	db := open(t)
+	statements, err := os.ReadFile("../testdata/duckdb.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := db.ExecContext(t.Context(), string(statements)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return db
+}
+
+// firsts is the first column of each row query returns, as text, in order.
+func firsts(t *testing.T, db *sql.DB, query string, args ...any) []string {
+	t.Helper()
+	rows, err := db.QueryContext(t.Context(), query, args...)
+	if err != nil {
+		t.Fatalf("%s: %v", query, err)
+	}
+	defer func() {
+		if err := rows.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	columns, err := rows.Columns()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for rows.Next() {
+		row := make([]any, len(columns))
+		for i := range row {
+			row[i] = new(any)
+		}
+		if err := rows.Scan(row...); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, fmt.Sprint(*row[0].(*any)))
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// What it costs when this fails: a comment is not kept, or is kept as other
+// text than declared, so a program reading the schema as data reads it
+// wrong.
+func TestDuckDBKeepsTheCommentsAsData(t *testing.T) {
+	t.Parallel()
+	db := golden(t)
+	for query, want := range map[string]string{
+		`SELECT comment FROM duckdb_tables() WHERE table_name = 'authors'`:                           `Who writes the books: one row a person, "a\b" and 'c' kept as written.`,
+		`SELECT comment FROM duckdb_columns() WHERE table_name = 'authors' AND column_name = 'name'`: "The name on the cover.",
+		`SELECT comment FROM duckdb_columns() WHERE table_name = 'books' AND column_name = 'order'`:  "Where the book stands on its shelf.",
+	} {
+		if got := firsts(t, db, query); !slices.Equal(got, []string{want}) {
+			t.Errorf("%s: %q, want %q", query, got, want)
+		}
+	}
+	if got := firsts(t, db, `SELECT count(*) FROM duckdb_columns() WHERE table_name = 'books' AND comment IS NOT NULL`); !slices.Equal(got, []string{"1"}) {
+		t.Errorf("books has %q columns with a comment, want 1", got)
+	}
+}
+
+// views are two views, the second reading the first.
+func views(first string) []ddl.View {
+	return []ddl.View{
+		{Name: "named", Query: first, Comment: "Authors with a name, 'as given'."},
+		{Name: "order", Query: `SELECT count(*) AS n FROM named`},
+	}
+}
+
+// What it costs when this fails: a view cannot be made where it was made
+// before, keeps its old query once its definition changes, or loses its
+// comment.
+func TestDuckDBMakesTheViewsAgain(t *testing.T) {
+	t.Parallel()
+	db := golden(t)
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO authors (name) VALUES ('a'), ('')`); err != nil {
+		t.Fatal(err)
+	}
+	define := func(first string) {
+		statements, err := ddl.RenderViews(ddl.DuckDB, views(first))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range statements {
+			if _, err := db.ExecContext(t.Context(), s); err != nil {
+				t.Fatalf("%s: %v", s, err)
+			}
+		}
+	}
+	for range 2 {
+		define(`SELECT id, name FROM authors WHERE name <> ''`)
+	}
+	if got := firsts(t, db, `SELECT n FROM "order"`); !slices.Equal(got, []string{"1"}) {
+		t.Errorf("the view counts %q, want 1", got)
+	}
+	if got := firsts(t, db, `SELECT comment FROM duckdb_views() WHERE view_name = 'named'`); !slices.Equal(got, []string{"Authors with a name, 'as given'."}) {
+		t.Errorf("the view's comment is %q", got)
+	}
+	define(`SELECT id, name FROM authors`)
+	if got := firsts(t, db, `SELECT n FROM "order"`); !slices.Equal(got, []string{"2"}) {
+		t.Errorf("the changed view counts %q, want 2", got)
+	}
+}
+
+// What it costs when this fails: a check query passes a row that breaks its
+// rule, or names one that keeps it, in DuckDB.
+func TestDuckDBChecksGiveTheRowsThatBreakThem(t *testing.T) {
+	t.Parallel()
+	db := golden(t)
+	for _, s := range []string{
+		`INSERT INTO authors (name) VALUES ('a'), ('b')`,
+		`INSERT INTO books (author_id, isbn, "at") VALUES (1, '1', to_timestamp(0))`,
+		`INSERT INTO loans (id, isbn, previous) VALUES ('l1', '1', NULL), ('l2', '1', 'l2'), ('l3', '1', 'l1'), ('l4', '1', 'l1')`,
+	} {
+		if _, err := db.ExecContext(t.Context(), s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+	checks, err := os.ReadFile("../testdata/checks.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{
+		"authors.a_book_each":  {"2"},
+		"loans.not_its_own":    {"l2"},
+		"loans.one_after_each": {"l1"},
+	}
+	seen := 0
+	name := ""
+	for line := range strings.Lines(string(checks)) {
+		if n, ok := strings.CutPrefix(strings.TrimSpace(line), "-- "); ok {
+			name = n
+			continue
+		}
+		seen++
+		if got := firsts(t, db, line); !slices.Equal(got, want[name]) {
+			t.Errorf("%s gives %q, want %q", name, got, want[name])
+		}
+	}
+	if seen != len(want) {
+		t.Errorf("checks.sql has %d queries, want %d", seen, len(want))
 	}
 }

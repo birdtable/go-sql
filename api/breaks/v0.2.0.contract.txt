@@ -1,0 +1,2 @@
+ddl	TestThePostgresViewRowsAreWhatRenderJSONWrites	all	The view rows run in PostgreSQL are the text RenderJSON writes for it.
+# The row above is reworded, not taken back: the same test now runs the script RenderJSON and RenderViews write, with the views made twice and the comments read back, and its row in api/contract.txt says so. What it promised at v0.2.0 is held within the new row.
