@@ -1,3 +1,0 @@
-kind: Added
-body: '`query.OneSelect` answers nil for exactly one SELECT that calls no function refused by name, and otherwise the error `Runner.Run` refuses it with, so a program can vet a query, a view''s SELECT or a scalar macro''s body wrapped as `SELECT (` body `)` before it makes one. It is the check `Run` makes, in an in-memory DuckDB of its own per call, locked down as `Open` locks a file but for read only, which DuckDB refuses in memory; it touches no file and runs nothing of the query.'
-time: 2026-12-14T03:00:00.000000+00:00
