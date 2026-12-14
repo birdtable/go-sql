@@ -90,14 +90,16 @@ const driverName = "duckdb"
 // file's own first bytes cannot bring one in.
 const openSettings = "access_mode=READ_ONLY&" + parseSettings
 
-// parseSettings are openSettings but read only, which DuckDB refuses for an
+// parseSettings are openSettings except read only, which DuckDB refuses for an
 // in-memory database: the settings of the database OneSelect parses in.
 const parseSettings = "autoload_known_extensions=false&autoinstall_known_extensions=false" +
 	"&allow_unsigned_extensions=false&enable_external_access=false"
 
 // parseLimits are the limits of the database OneSelect parses in. Rows and
 // Bytes go unused: nothing of the query is run.
-var parseLimits = Limits{Rows: 1, Bytes: DefaultBytes, Timeout: 10 * time.Second, Memory: 64 << 20, Threads: 1}
+func parseLimits() Limits {
+	return Limits{Rows: 1, Bytes: DefaultBytes, Timeout: 10 * time.Second, Memory: 64 << 20, Threads: 1}
+}
 
 // A setting is one line of the lockdown: the SET that makes it, and the
 // value duckdb_settings() reads back for name, or "" for a setting DuckDB
@@ -448,7 +450,7 @@ func sizeOfKnown(rv reflect.Value) (int64, bool) {
 // The parse needs a DuckDB, so each call opens its own in-memory database
 // through the driver the program registers as "duckdb", and closes it
 // before it returns. It touches no file. The database takes [Open]'s
-// lockdown but read only, which DuckDB refuses for an in-memory database:
+// lockdown except read only, which DuckDB refuses for an in-memory database:
 // extension autoload, autoinstall and unsigned extensions off and
 // enable_external_access off as it opens, then the same settings as Open in
 // the same order, read back the same way. Its limits are 1 thread and 64
@@ -464,7 +466,7 @@ func OneSelect(ctx context.Context, query string) error {
 		return fmt.Errorf("query: open a database to parse in: %w", err)
 	}
 	db.SetMaxOpenConns(1)
-	r := &Runner{db: db, limits: parseLimits, inMemory: true}
+	r := &Runner{db: db, limits: parseLimits(), inMemory: true}
 	ctx, cancel := context.WithTimeout(ctx, r.limits.Timeout)
 	defer cancel()
 	if err := r.lockDown(ctx); err != nil {

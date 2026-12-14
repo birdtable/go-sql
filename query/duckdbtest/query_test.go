@@ -354,3 +354,14 @@ func TestOneSelectRefusesAMacroBodyThatAddsAStatement(t *testing.T) {
 		}
 	}
 }
+
+// What it costs when this fails: a vet whose caller's deadline has passed
+// opens a database and parses on as if it had none.
+func TestOneSelectStopsAtTheCallersDeadline(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	if err := query.OneSelect(ctx, `SELECT 1`); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("OneSelect past its deadline: %v, want context.DeadlineExceeded", err)
+	}
+}
