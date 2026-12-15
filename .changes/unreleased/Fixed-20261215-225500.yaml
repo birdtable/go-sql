@@ -1,0 +1,3 @@
+kind: Fixed
+body: The README gives each package one line in a Packages table, has Features, Compared with, Status and Docs sections, and quotes `write`'s `Example`, which `go test` runs, as its quick start. No library code changed.
+time: 2026-12-15T22:55:00.000000+00:00
