@@ -184,6 +184,7 @@ func insert(ctx context.Context, data []byte, ins inserter) (int, error) {
 	if _, err := ddl.Render(d, []ddl.Table{t}); err != nil {
 		return 0, fmt.Errorf("load: %w", err)
 	}
+	ins.given = map[string]bool{}
 	n, err := ins.lines(ctx, data)
 	closed := ins.close()
 	switch {
@@ -213,6 +214,8 @@ type inserter struct {
 	args []any
 	rows int
 	last int
+
+	given map[string]bool // the columns some row has given a value, by name
 
 	held string
 	stmt *sql.Stmt
@@ -347,9 +350,13 @@ func (ins *inserter) send(ctx context.Context) error {
 // for their columns, their number and the same places of DEFAULT, or else
 // one prepared now, after the one held is closed.
 func (ins *inserter) exec(ctx context.Context) error {
-	key := []byte(strconv.Itoa(ins.rows) + " " + ins.key)
-	args := make([]any, 0, len(ins.args))
-	for i, arg := range ins.args {
+	cols, values := ins.used()
+	key := []byte(strconv.Itoa(ins.rows) + " ")
+	for _, c := range cols {
+		key = append(key, c.Name+" "...)
+	}
+	args := make([]any, 0, len(values))
+	for i, arg := range values {
 		if arg == (byDefault{}) {
 			key = append(strconv.AppendInt(key, int64(i), 10), ' ')
 			continue
@@ -360,7 +367,7 @@ func (ins *inserter) exec(ctx context.Context) error {
 		if err := ins.close(); err != nil {
 			return err
 		}
-		stmt, err := ins.tx.PrepareContext(ctx, statement(ins.d, ins.t.Name, ins.cols, ins.args))
+		stmt, err := ins.tx.PrepareContext(ctx, statement(ins.d, ins.t.Name, cols, values))
 		if err != nil {
 			return err
 		}
@@ -368,6 +375,42 @@ func (ins *inserter) exec(ctx context.Context) error {
 	}
 	_, err := ins.stmt.ExecContext(ctx, args...)
 	return err
+}
+
+// used is the columns of the rows waiting and their args, without the
+// columns no row has given a value so far, which take the same value when the
+// INSERT does not name them. A column stays once a row has given it one, so
+// the columns grow and the statement does not change back and forth. It keeps
+// one column at least.
+func (ins *inserter) used() ([]ddl.Column, []any) {
+	var keep []int
+	for i, c := range ins.cols {
+		for at := i; at < len(ins.args) && !ins.given[c.Name]; at += len(ins.cols) {
+			if arg := ins.args[at]; arg != (byDefault{}) && (arg != nil || c.Default != nil) {
+				ins.given[c.Name] = true
+			}
+		}
+		if ins.given[c.Name] {
+			keep = append(keep, i)
+		}
+	}
+	if len(keep) == len(ins.cols) {
+		return ins.cols, ins.args
+	}
+	if len(keep) == 0 {
+		keep = []int{0}
+	}
+	cols := make([]ddl.Column, len(keep))
+	args := make([]any, 0, ins.rows*len(keep))
+	for i, at := range keep {
+		cols[i] = ins.cols[at]
+	}
+	for row := 0; row < len(ins.args); row += len(ins.cols) {
+		for _, at := range keep {
+			args = append(args, ins.args[row+at])
+		}
+	}
+	return cols, args
 }
 
 // perInsert is how many rows of cols columns one INSERT takes in d: most,
