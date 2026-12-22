@@ -37,13 +37,19 @@ func every() ddl.Table {
 // test rolls back.
 func open(t *testing.T) (*sql.DB, *sql.Tx) {
 	t.Helper()
+	return holding(t, every())
+}
+
+// holding is open for table in place of every.
+func holding(t *testing.T, table ddl.Table) (*sql.DB, *sql.Tx) {
+	t.Helper()
 	db, err := sql.Open("duckdb", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = db.Close() })
-	stmts, err := ddl.Render(ddl.DuckDB, []ddl.Table{every()})
+	stmts, err := ddl.Render(ddl.DuckDB, []ddl.Table{table})
 	if err != nil {
 		t.Fatal(err)
 	}

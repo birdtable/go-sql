@@ -343,10 +343,10 @@ func TestLinesHoldsOneStatementOpen(t *testing.T) {
 
 // recorder is a database/sql driver that runs nothing and keeps each
 // statement it executes with its arguments, and how many it held prepared
-// at most.
+// at most and prepared in all.
 type recorder struct {
-	execs      []string
-	open, most int
+	execs                []string
+	open, most, prepared int
 }
 
 func (r *recorder) Connect(context.Context) (driver.Conn, error) { return conn{r}, nil }
@@ -356,6 +356,7 @@ type conn struct{ r *recorder }
 
 func (c conn) Prepare(query string) (driver.Stmt, error) {
 	c.r.open++
+	c.r.prepared++
 	c.r.most = max(c.r.most, c.r.open)
 	return stmt{c.r, query}, nil
 }
