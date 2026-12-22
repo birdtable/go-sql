@@ -268,13 +268,14 @@ const (
 
 // batches is texts in order, as many at a time as the two bounds let one
 // query hold, each batch made as it is asked for. A text longer than
-// batchBytes is a batch alone.
+// batchBytes is a batch alone. One that is not UTF-8, which the driver does
+// not bind, starts a batch, so the texts before it are answered first.
 func batches(defs []string) iter.Seq[[]text] {
 	return func(yield func([]text) bool) {
 		var batch []text
 		n := 0
 		for t := range texts(defs) {
-			if len(batch) == batchTexts || len(batch) > 0 && n+len(t.sql) > batchBytes {
+			if len(batch) == batchTexts || len(batch) > 0 && (n+len(t.sql) > batchBytes || !utf8.ValidString(t.sql)) {
 				if !yield(batch) {
 					return
 				}

@@ -11,12 +11,14 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // An engine stands in for DuckDB on a Runner's connection: it holds defs as
 // a file's definitions, answers the check's queries, and keeps the texts of
 // each. It parses a text that starts with SELECT and holds no CREATE, as DuckDB
-// does, and calls query where the text holds "query(".
+// does, calls query where the text holds "query(", and binds no text that is
+// not UTF-8.
 type engine struct {
 	defs    []string
 	queries int
@@ -49,6 +51,9 @@ func (e *engine) QueryContext(ctx context.Context, q string, args []driver.Named
 		text, ok := pair[1].Value.(string)
 		if !ok {
 			return nil, fmt.Errorf("a text is a %T", pair[1].Value)
+		}
+		if !utf8.ValidString(text) {
+			return nil, errors.New("could not bind parameter")
 		}
 		batch = append(batch, text)
 		out := `{"error":true}`
@@ -185,6 +190,7 @@ func TestADefinitionIsRefusedWhateverIsBesideIt(t *testing.T) {
 		"the first text of the next batch": {[]string{view(batchTexts+1, "SELECT query(1)"), ok}, calls},
 		"after one that does not parse":    {[]string{bad, call}, unparsed},
 		"before one that does not parse":   {[]string{ok, call, bad}, calls},
+		"before one that is not UTF-8":     {[]string{ok, call, view(3, "\xff")}, calls},
 		"unparsed between two that parse":  {[]string{ok, bad, ok}, unparsed},
 		"unparsed, at a batch's end":       {[]string{ok, view(batchTexts-3, "bad"), ok}, unparsed},
 		"unparsed, over two batches":       {[]string{ok, view(batchTexts, "bad"), ok}, unparsed},
