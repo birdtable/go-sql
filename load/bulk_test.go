@@ -73,6 +73,70 @@ func TestBulkSendsUpTo100RowsAStatement(t *testing.T) {
 	}
 }
 
+func TestBulkPreparesOneStatementForNullableColumnsThatComeAndGo(t *testing.T) {
+	t.Parallel()
+	turns := map[int]string{}
+	for i := 1; i <= 300; i++ {
+		turns[i] = fmt.Sprintf([]string{`{"label":"l%d"}`, `{"label":"l%d","n":1}`, `{"label":"l%d","r":1,"ok":true}`}[i%3], i)
+	}
+	for _, d := range []ddl.Dialect{ddl.SQLite, ddl.Postgres, ddl.DuckDB} {
+		rec, tx := recorded(t)
+		if n, err := load.Bulk(t.Context(), tx, d, every(), labels(300, turns)); err != nil || n != 300 {
+			t.Errorf("Bulk = %d, %v, want 300 rows", n, err)
+		}
+		if len(rec.execs) != 3 || rec.prepared != 1 {
+			t.Errorf("Bulk ran %d statements and prepared %d, want 3 and 1", len(rec.execs), rec.prepared)
+		}
+	}
+}
+
+// leftOut is every with a Nullable column that has a Default too, and 250
+// lines that each leave out one column, or every one but label, in turn.
+func leftOut() (ddl.Table, []byte) {
+	seven := "7"
+	table := every()
+	table.Columns = append(table.Columns, ddl.Column{Name: "score", Type: ddl.Integer, Nullable: true, Default: &seven})
+	members := []string{
+		`"n":5`, `"r":1.5`, `"ok":true`, `"at":"2026-12-14T01:02:03.456Z"`, `"amount":"1.5"`, `"took":"1s"`,
+		`"tags":["a"]`, `"doc":{"b":[1,null]}`, `"raw":"AAEC"`, `"kind":"y"`, `"score":null`,
+	}
+	var b strings.Builder
+	for i := range 250 {
+		at := i % (len(members) + 1)
+		fmt.Fprintf(&b, `{"label":"l%d"`, i)
+		for m, member := range members {
+			if at < len(members) && m != at {
+				b.WriteString("," + member)
+			}
+		}
+		b.WriteString("}\n")
+	}
+	return table, []byte(b.String())
+}
+
+func TestBulkGivesAColumnLeftOutWhatLinesDoes(t *testing.T) {
+	t.Parallel()
+	table, data := leftOut()
+	var made [2]string
+	for i, f := range []func(context.Context, *sql.Tx, ddl.Dialect, ddl.Table, []byte) (int, error){load.Lines, load.Bulk} {
+		_, tx := sqlite(t, table)
+		if n, err := f(t.Context(), tx, ddl.SQLite, table, data); err != nil || n != 250 {
+			t.Fatalf("%d, %v, want 250 rows", n, err)
+		}
+		var scores string
+		if err := tx.QueryRowContext(t.Context(), `SELECT group_concat(quote(score)) FROM (SELECT score FROM "rows" ORDER BY id)`).Scan(&scores); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(scores, "7") || !strings.Contains(scores, "NULL") {
+			t.Fatalf("scores %s, want the Default of the lines that leave it out and the NULL of those that say null", scores)
+		}
+		made[i] = dump(t, tx) + "\n" + scores
+	}
+	if made[0] != made[1] {
+		t.Errorf("rows by Bulk:\n%.3000s\nby Lines:\n%.3000s", made[1], made[0])
+	}
+}
+
 func TestBulkKeepsToTheDialectsParameterLimit(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
@@ -105,29 +169,34 @@ func TestBulkKeepsToTheDialectsParameterLimit(t *testing.T) {
 
 func TestBulkWritesEachDialectsStatement(t *testing.T) {
 	t.Parallel()
-	data := []byte(`{"label":"a","took":"1s"}` + "\n" + `{"label":"b","took":null}` + "\n" + `{"label":"c"}` + "\n")
+	kind := "'x'"
+	table := ddl.Table{Name: "few", PrimaryKey: []string{"id"}, Columns: []ddl.Column{
+		{Name: "id", Type: ddl.Integer, Identity: true},
+		{Name: "label", Type: ddl.Text},
+		{Name: "took", Type: ddl.Duration, Nullable: true},
+		{Name: "kind", Type: ddl.Text, Default: &kind},
+	}}
+	data := []byte(`{"label":"a","took":"1s"}` + "\n" + `{"label":"b"}` + "\n" + `{"label":"c","kind":"y"}` + "\n")
 	cases := map[string]struct {
 		d    ddl.Dialect
 		want []string
 	}{
 		"sqlite": {ddl.SQLite, []string{
-			`INSERT INTO "rows" ("label", "took") VALUES (?, ?), (?, ?) [a 1000 b <nil>]`,
-			`INSERT INTO "rows" ("label") VALUES (?) [c]`,
+			`INSERT INTO "few" ("label", "took") VALUES (?, ?), (?, ?) [a 1000 b <nil>]`,
+			`INSERT INTO "few" ("label", "took", "kind") VALUES (?, ?, ?) [c <nil> y]`,
 		}},
 		"postgres": {ddl.Postgres, []string{
-			`INSERT INTO "rows" ("label", "took") VALUES ($1, $2), ($3, $4) [a 1000 b <nil>]`,
-			`INSERT INTO "rows" ("label") VALUES ($1) [c]`,
+			`INSERT INTO "few" ("label", "took", "kind") VALUES ($1, $2, DEFAULT), ($3, $4, DEFAULT), ($5, $6, $7) [a 1000 b <nil> c <nil> y]`,
 		}},
 		"duckdb": {ddl.DuckDB, []string{
-			`INSERT INTO "rows" ("label", "took") VALUES (?, to_milliseconds(CAST(? AS BIGINT))), (?, to_milliseconds(CAST(? AS BIGINT))) [a 1000 b <nil>]`,
-			`INSERT INTO "rows" ("label") VALUES (?) [c]`,
+			`INSERT INTO "few" ("label", "took", "kind") VALUES (?, to_milliseconds(CAST(? AS BIGINT)), DEFAULT), (?, to_milliseconds(CAST(? AS BIGINT)), DEFAULT), (?, to_milliseconds(CAST(? AS BIGINT)), ?) [a 1000 b <nil> c <nil> y]`,
 		}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			rec, tx := recorded(t)
-			if n, err := load.Bulk(t.Context(), tx, c.d, every(), data); err != nil || n != 3 {
+			if n, err := load.Bulk(t.Context(), tx, c.d, table, data); err != nil || n != 3 {
 				t.Fatalf("Bulk = %d, %v, want 3 rows", n, err)
 			}
 			if !slices.Equal(rec.execs, c.want) {
@@ -193,7 +262,7 @@ func TestBulkTakesLinesThatNameNoColumnOneByOne(t *testing.T) {
 func TestBulkNamesTheRowsRefusedAndLinesTheLine(t *testing.T) {
 	t.Parallel()
 	again, bad := `{"label":"l1"}`, `{"label":`
-	other := `{"label":"l1","n":1}`
+	other := `{"label":"l1","kind":"y"}` // SQLite's INSERT of kind, which has a Default, is its own
 	cases := map[string]struct {
 		data              []byte
 		first, last, line int

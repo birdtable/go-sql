@@ -49,6 +49,45 @@ func TestBulkMakesTheRowsLinesMakesInDuckDB(t *testing.T) {
 	}
 }
 
+// DuckDB takes DEFAULT among the values of an INSERT of several rows, beside
+// a parameter in the same column of another row.
+func TestBulkGivesAColumnLeftOutWhatLinesDoesInDuckDB(t *testing.T) {
+	t.Parallel()
+	seven := "7"
+	table := every()
+	table.Columns = append(table.Columns, ddl.Column{Name: "score", Type: ddl.Integer, Nullable: true, Default: &seven})
+	members := []string{
+		`"n":5`, `"r":1.5`, `"ok":true`, `"at":"2026-12-14T01:02:03.456Z"`, `"amount":"1.5"`, `"took":"1s"`,
+		`"tags":["a"]`, `"doc":{"b":[1,null]}`, `"raw":"AAEC"`, `"kind":"y"`, `"score":null`,
+	}
+	var data strings.Builder
+	for i := range 250 {
+		at := i % (len(members) + 1) // the one left out, or every one
+		fmt.Fprintf(&data, `{"label":"l%d"`, i)
+		for m, member := range members {
+			if at < len(members) && m != at {
+				data.WriteString("," + member)
+			}
+		}
+		data.WriteString("}\n")
+	}
+	var made []string
+	for _, l := range loaders() {
+		_, tx := holding(t, table)
+		if n, err := l.load(t.Context(), tx, ddl.DuckDB, table, []byte(data.String())); err != nil || n != 250 {
+			t.Fatalf("%s = %d, %v, want 250 rows", l.name, n, err)
+		}
+		var defaults, nulls int
+		if err := tx.QueryRowContext(t.Context(), `SELECT count(*) FILTER (score = 7 OR kind = 'x'), count(*) FILTER (score IS NULL) FROM rows`).Scan(&defaults, &nulls); err != nil || defaults == 0 || nulls == 0 {
+			t.Fatalf("%s: %d rows of a Default and %d of a null score, %v, want some of each", l.name, defaults, nulls, err)
+		}
+		made = append(made, kept(t, tx))
+	}
+	if made[0] != made[1] {
+		t.Errorf("rows by Bulk:\n%.3000s\nby Lines:\n%.3000s", made[1], made[0])
+	}
+}
+
 func TestBulkNamesTheRowsDuckDBRefusesAndLinesTheLine(t *testing.T) {
 	t.Parallel()
 	for name, at := range map[string]int{"the first row of a statement": 101, "a middle row": 150, "the last row": 200} {

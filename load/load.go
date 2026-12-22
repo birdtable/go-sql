@@ -170,7 +170,7 @@ func Lines(ctx context.Context, tx *sql.Tx, d ddl.Dialect, t ddl.Table, data []b
 // Rows the database refuses are a *ChunkError, which names a range of lines:
 // to name the line, roll tx back and call Lines in a new transaction.
 func Bulk(ctx context.Context, tx *sql.Tx, d ddl.Dialect, t ddl.Table, data []byte) (int, error) {
-	return insert(ctx, data, inserter{d: d, t: t, tx: tx, most: chunk, refused: func(first, last int, err error) error {
+	return insert(ctx, data, inserter{d: d, t: t, tx: tx, most: chunk, fill: true, refused: func(first, last int, err error) error {
 		return &ChunkError{First: first, Last: last, Err: err}
 	}})
 }
@@ -205,6 +205,7 @@ type inserter struct {
 	t       ddl.Table
 	tx      *sql.Tx
 	most    int
+	fill    bool                                   // a row names the columns its line leaves out too, where the dialect can
 	refused func(first, last int, err error) error // the error of the lines the database refused
 
 	key  string
@@ -257,8 +258,16 @@ func (ins *inserter) close() error {
 	return err
 }
 
+// byDefault is the argument of a column whose Default a row takes. The
+// statement has DEFAULT there, and the driver is not given it.
+type byDefault struct{}
+
 // row is line as the columns it names, in the table's order, and the
-// argument of each.
+// argument of each. With fill it has the columns the line leaves out too, so
+// rows of different columns go in one statement: nil for a Nullable column,
+// which is the NULL it takes when left out, and byDefault for one with a
+// Default. An Identity column stays out, and in SQLite, which takes no
+// DEFAULT among values, so does one with a Default.
 func (ins *inserter) row(line map[string]jsontext.Value) ([]ddl.Column, []any, error) {
 	names := make([]string, 0, len(line))
 	for name := range line {
@@ -277,6 +286,13 @@ func (ins *inserter) row(line map[string]jsontext.Value) ([]ddl.Column, []any, e
 		if !ok {
 			if !c.Nullable && c.Default == nil && !c.Identity {
 				return nil, nil, fmt.Errorf("column %s %w", c.Name, ErrMissingColumn)
+			}
+			switch {
+			case !ins.fill || c.Identity || c.Default != nil && ins.d == ddl.SQLite:
+			case c.Default != nil:
+				cols, args = append(cols, c), append(args, byDefault{})
+			default:
+				cols, args = append(cols, c), append(args, nil)
 			}
 			continue
 		}
@@ -328,20 +344,29 @@ func (ins *inserter) send(ctx context.Context) error {
 }
 
 // exec runs the INSERT of the rows waiting: the statement held when it is
-// for their columns and their number, or else one prepared now, after the
-// one held is closed.
+// for their columns, their number and the same places of DEFAULT, or else
+// one prepared now, after the one held is closed.
 func (ins *inserter) exec(ctx context.Context) error {
-	if held := strconv.Itoa(ins.rows) + " " + ins.key; ins.stmt == nil || ins.held != held {
+	key := []byte(strconv.Itoa(ins.rows) + " " + ins.key)
+	args := make([]any, 0, len(ins.args))
+	for i, arg := range ins.args {
+		if arg == (byDefault{}) {
+			key = append(strconv.AppendInt(key, int64(i), 10), ' ')
+			continue
+		}
+		args = append(args, arg)
+	}
+	if held := string(key); ins.stmt == nil || ins.held != held {
 		if err := ins.close(); err != nil {
 			return err
 		}
-		stmt, err := ins.tx.PrepareContext(ctx, statement(ins.d, ins.t.Name, ins.cols, ins.rows))
+		stmt, err := ins.tx.PrepareContext(ctx, statement(ins.d, ins.t.Name, ins.cols, ins.args))
 		if err != nil {
 			return err
 		}
 		ins.held, ins.stmt = held, stmt
 	}
-	_, err := ins.stmt.ExecContext(ctx, ins.args...)
+	_, err := ins.stmt.ExecContext(ctx, args...)
 	return err
 }
 
@@ -359,10 +384,10 @@ func perInsert(d ddl.Dialect, most, cols int) int {
 	return max(1, min(most, limit/cols))
 }
 
-// statement is the INSERT of rows rows of table into cols, with a
-// placeholder for each value, cast where DuckDB has the type and
-// database/sql does not.
-func statement(d ddl.Dialect, table string, cols []ddl.Column, rows int) string {
+// statement is the INSERT of args, rows of cols one after another, into
+// table, with a placeholder for each value, cast where DuckDB has the type
+// and database/sql does not, and DEFAULT for each byDefault.
+func statement(d ddl.Dialect, table string, cols []ddl.Column, args []any) string {
 	if len(cols) == 0 {
 		return `INSERT INTO "` + table + `" DEFAULT VALUES`
 	}
@@ -370,13 +395,19 @@ func statement(d ddl.Dialect, table string, cols []ddl.Column, rows int) string 
 	for i, c := range cols {
 		names[i] = `"` + c.Name + `"`
 	}
-	tuples := make([]string, rows)
+	tuples := make([]string, len(args)/len(cols))
+	n := 0
 	for row := range tuples {
 		marks := make([]string, len(cols))
 		for i, c := range cols {
+			if args[row*len(cols)+i] == (byDefault{}) {
+				marks[i] = "DEFAULT"
+				continue
+			}
+			n++
 			switch d {
 			case ddl.Postgres:
-				marks[i] = "$" + strconv.Itoa(row*len(cols)+i+1)
+				marks[i] = "$" + strconv.Itoa(n)
 			case ddl.DuckDB:
 				marks[i] = duckCast(c.Type)
 			default:
