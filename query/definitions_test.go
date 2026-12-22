@@ -15,8 +15,8 @@ import (
 
 // An engine stands in for DuckDB on a Runner's connection: it holds defs as
 // a file's definitions, answers the check's queries, and keeps the texts of
-// each. It parses a text that starts with SELECT, and calls query where the
-// text holds "query(".
+// each. It parses a text that starts with SELECT and holds no CREATE, as DuckDB
+// does, and calls query where the text holds "query(".
 type engine struct {
 	defs    []string
 	queries int
@@ -52,7 +52,7 @@ func (e *engine) QueryContext(ctx context.Context, q string, args []driver.Named
 		}
 		batch = append(batch, text)
 		out := `{"error":true}`
-		if strings.HasPrefix(strings.TrimSpace(text), "SELECT ") && !strings.Contains(text, "bad") {
+		if strings.HasPrefix(strings.TrimSpace(text), "SELECT ") && !strings.Contains(text, "CREATE") && !strings.Contains(text, "bad") {
 			out = `{"error":false,"statements":[{}]}`
 			if strings.Contains(text, "query(") {
 				out = `{"error":false,"statements":[{"function_name":"query"}]}`
