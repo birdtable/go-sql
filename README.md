@@ -20,7 +20,7 @@ One writer with group commit for your `database/sql` database, tables declared o
 - `ddl` turns tables declared as Go data into the statements that make them in SQLite, PostgreSQL and DuckDB, comments and views included, and every statement is safe to run again.
 - `migrate` moves a database forward one numbered step at a time. Each step lands with its version or not at all, and a database newer than your program is turned away.
 - `query` runs one SELECT you didn't write against a DuckDB file, read only and locked down by DuckDB's own settings, under a time limit and caps on rows and bytes. `OneSelect` vets a query the same way before you keep it.
-- `load` inserts JSON lines as rows of a `ddl` table, in a transaction you own, and tells you which line was bad.
+- `load` inserts JSON lines as rows of a `ddl` table, in a transaction you own, and tells you which line was bad. `Bulk` loads the same lines faster, up to 100 rows a statement.
 - No driver comes with it: you open the database with the one you choose.
 
 ## Install
@@ -91,7 +91,7 @@ func Example() {
 | [`ddl`](https://pkg.go.dev/github.com/birdtable/go-sql/ddl) | Tables declared as Go data, rendered for SQLite, PostgreSQL and DuckDB: columns, keys, indexes, CHECKs, comments, views, and named queries for the rows that break a rule. A table that's already there is left as it is. Standard library only. |
 | [`migrate`](https://pkg.go.dev/github.com/birdtable/go-sql/migrate) | Changes the tables of a database that exists, one `Step` per version, each step and its version in one write of the writer. It runs the steps you write and works out none itself. |
 | [`query`](https://pkg.go.dev/github.com/birdtable/go-sql/query) | Answers one SELECT at a time from a DuckDB file opened read only and locked down, under `Limits` of time, rows, bytes, memory and threads. `OneSelect` makes the same one-SELECT check alone. Your program registers [duckdb-go](https://github.com/duckdb/duckdb-go); `query` imports no driver. |
-| [`load`](https://pkg.go.dev/github.com/birdtable/go-sql/load) | Inserts JSON lines, given as bytes, as rows of a `ddl` table, in a transaction you own. A bad line fails the call, and its error names the line. |
+| [`load`](https://pkg.go.dev/github.com/birdtable/go-sql/load) | Inserts JSON lines, given as bytes, as rows of a `ddl` table, in a transaction you own. A bad line fails the call, and its error names the line. `Bulk` sends up to 100 rows a statement: when the database refuses one, its error names the range of lines, and `Lines` in a new transaction finds the line. |
 
 `load` reads JSON lines with [go-files](https://pkg.go.dev/github.com/birdtable/go-files/jsonl)' `jsonl`. [`modernc.org/sqlite`](https://pkg.go.dev/modernc.org/sqlite) is the database the tests run against, and no package imports it. Those are the two modules `go.mod` requires directly.
 

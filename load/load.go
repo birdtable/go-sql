@@ -28,13 +28,40 @@
 // values: PostgreSQL's does. Where a line's values or member names are
 // secret, its errors are not to be logged.
 //
-// Lines holds one prepared INSERT open in the transaction at a time, for
-// the set of columns the last line named, and prepares a new one when a
-// line names another set, so the data cannot choose how many stay open. A
-// statement closed stays on the transaction's list until it commits or
-// rolls back, as database/sql keeps it: a few hundred bytes for each change
-// of the set of columns, which the data's size bounds and the end of the
-// transaction frees.
+// Lines sends one row a statement. It holds one prepared INSERT open in the
+// transaction at a time, for the set of columns the last line named, and
+// prepares a new one when a line names another set, so the data cannot
+// choose how many stay open. A statement closed stays on the transaction's
+// list until it commits or rolls back, as database/sql keeps it: a few
+// hundred bytes for each change of the set of columns, which the data's size
+// bounds and the end of the transaction frees.
+//
+// # Bulk
+//
+// [Bulk] takes what Lines takes and makes the same rows, in line order, with
+// fewer statements. It sends consecutive lines that name the same columns in
+// one INSERT, up to 100 of them, and fewer where the columns are so many
+// that 100 rows would pass the dialect's parameter limit. A line that names
+// no column goes alone. It too holds one prepared INSERT open at a time, and
+// prepares a new one for another set of columns or another number of rows.
+//
+// A line Lines refuses before the database sees it is the same
+// *jsonl.LineError from Bulk. The lines waiting before it are sent first, so
+// a refusal of theirs is the one answered. Rows the database refuses are a
+// *[ChunkError], which holds the first and last line of the INSERT and the
+// driver's error, and not which of its lines was refused: DuckDB takes
+// nothing more in a transaction after a refusal and has no savepoint, so the
+// line cannot be looked for there.
+//
+// To name the line, roll the transaction back and load the same data with
+// Lines in a new one, after whatever the first transaction did before the
+// load. Its *jsonl.LineError has the line. Roll that one back too, whatever
+// Lines answers. If it answers no error, as it can where another program
+// changed the database in between, the *ChunkError stands and nothing is
+// kept. The example of Bulk does this.
+//
+// The tests run both functions in SQLite and DuckDB. PostgreSQL's statements
+// are checked as text, and no test runs them.
 //
 // # Kinds
 //
@@ -105,54 +132,117 @@ var (
 // most is 2^53, past which a float64 skips integers.
 const most = 1 << 53
 
+// chunk is the most rows Bulk sends in one INSERT. In DuckDB 100 loaded
+// faster than 10, 500 or 1,000.
+const chunk = 100
+
+// ChunkError is the database's refusal of the rows Bulk sent in one INSERT,
+// those of the lines First to Last, 1-based, which are one line where the
+// INSERT had one row. Err is the driver's error, which may quote the lines'
+// values.
+type ChunkError struct {
+	First, Last int
+	Err         error
+}
+
+// Error names the lines, then says what the driver said.
+func (e *ChunkError) Error() string {
+	if e.First == e.Last {
+		return fmt.Sprintf("line %d: %v", e.First, e.Err)
+	}
+	return fmt.Sprintf("one of lines %d to %d: %v", e.First, e.Last, e.Err)
+}
+
+// Unwrap is the driver's error.
+func (e *ChunkError) Unwrap() error { return e.Err }
+
 // Lines inserts each JSON line of data as one row of t, in tx, and answers
 // the number of rows inserted. A table ddl.Render refuses is refused, with
 // its error.
 func Lines(ctx context.Context, tx *sql.Tx, d ddl.Dialect, t ddl.Table, data []byte) (int, error) {
+	return insert(ctx, data, inserter{d: d, t: t, tx: tx, most: 1, refused: func(first, _ int, err error) error {
+		return &jsonl.LineError{Line: first, Err: err}
+	}})
+}
+
+// Bulk inserts each JSON line of data as one row of t, in tx, as Lines does
+// but up to 100 rows a statement, and answers the number of rows inserted.
+// Rows the database refuses are a *ChunkError, which names a range of lines:
+// to name the line, roll tx back and call Lines in a new transaction.
+func Bulk(ctx context.Context, tx *sql.Tx, d ddl.Dialect, t ddl.Table, data []byte) (int, error) {
+	return insert(ctx, data, inserter{d: d, t: t, tx: tx, most: chunk, refused: func(first, last int, err error) error {
+		return &ChunkError{First: first, Last: last, Err: err}
+	}})
+}
+
+// insert runs ins over data, for a dialect and a table that are known good.
+func insert(ctx context.Context, data []byte, ins inserter) (int, error) {
+	d, t := ins.d, ins.t
 	if d != ddl.SQLite && d != ddl.Postgres && d != ddl.DuckDB {
 		return 0, errors.New("load: the dialect is none of ddl.SQLite, ddl.Postgres and ddl.DuckDB")
 	}
 	if _, err := ddl.Render(d, []ddl.Table{t}); err != nil {
 		return 0, fmt.Errorf("load: %w", err)
 	}
-	ins := inserter{d: d, t: t, tx: tx}
 	n, err := ins.lines(ctx, data)
 	closed := ins.close()
 	switch {
 	case err != nil:
-		return 0, err // the line's error as it is, so a *jsonl.LineError is one
+		return 0, err // as it is, so a *jsonl.LineError or a *ChunkError is one
 	case closed != nil:
 		return 0, closed
 	}
 	return n, nil
 }
 
-// inserter holds one prepared INSERT, stmt, for the set of columns whose
-// names make key, and no other, so lines naming many sets open no more
-// than one in the caller's transaction, which on PostgreSQL holds it on
-// the server.
+// inserter sends up to most rows an INSERT. The rows waiting are args, of
+// the lines up to last, all of the columns cols, whose names make key. It
+// holds one prepared INSERT, stmt, for the columns and number of rows that
+// make held, and no other, so lines naming many sets open no more than one
+// in the caller's transaction, which on PostgreSQL holds it on the server.
 type inserter struct {
-	d    ddl.Dialect
-	t    ddl.Table
-	tx   *sql.Tx
+	d       ddl.Dialect
+	t       ddl.Table
+	tx      *sql.Tx
+	most    int
+	refused func(first, last int, err error) error // the error of the lines the database refused
+
 	key  string
+	cols []ddl.Column
+	args []any
+	rows int
+	last int
+
+	held string
 	stmt *sql.Stmt
 }
 
-// lines inserts each line of data, stopping at the first that fails.
+// lines inserts each line of data, stopping at the first that fails. The
+// rows waiting before a line that is bad are sent before it is answered,
+// since the database may refuse one of them.
 func (ins *inserter) lines(ctx context.Context, data []byte) (int, error) {
 	r := jsonl.NewReader(bytes.NewReader(data))
 	for n := 0; ; n++ {
 		var line map[string]jsontext.Value
 		err := r.Next(&line)
-		if errors.Is(err, io.EOF) {
-			return n, nil
+		var cols []ddl.Column
+		var args []any
+		if err == nil {
+			if cols, args, err = ins.row(line); err != nil {
+				err = &jsonl.LineError{Line: r.Line(), Err: err}
+			}
 		}
 		if err != nil {
+			if sent := ins.send(ctx); sent != nil {
+				return 0, sent
+			}
+			if errors.Is(err, io.EOF) {
+				return n, nil
+			}
 			return 0, err
 		}
-		if err := ins.insert(ctx, line); err != nil {
-			return 0, &jsonl.LineError{Line: r.Line(), Err: err}
+		if err := ins.add(ctx, r.Line(), cols, args); err != nil {
+			return 0, err
 		}
 	}
 }
@@ -167,8 +257,9 @@ func (ins *inserter) close() error {
 	return err
 }
 
-// insert makes line one row of the table.
-func (ins *inserter) insert(ctx context.Context, line map[string]jsontext.Value) error {
+// row is line as the columns it names, in the table's order, and the
+// argument of each.
+func (ins *inserter) row(line map[string]jsontext.Value) ([]ddl.Column, []any, error) {
 	names := make([]string, 0, len(line))
 	for name := range line {
 		names = append(names, name)
@@ -176,71 +267,125 @@ func (ins *inserter) insert(ctx context.Context, line map[string]jsontext.Value)
 	slices.Sort(names)
 	for _, name := range names {
 		if !slices.ContainsFunc(ins.t.Columns, func(c ddl.Column) bool { return c.Name == name }) {
-			return fmt.Errorf("member %.64q %w", name, ErrUnknownColumn)
+			return nil, nil, fmt.Errorf("member %.64q %w", name, ErrUnknownColumn)
 		}
 	}
-	var key strings.Builder
 	var cols []ddl.Column
 	var args []any
 	for _, c := range ins.t.Columns {
 		raw, ok := line[c.Name]
 		if !ok {
 			if !c.Nullable && c.Default == nil && !c.Identity {
-				return fmt.Errorf("column %s %w", c.Name, ErrMissingColumn)
+				return nil, nil, fmt.Errorf("column %s %w", c.Name, ErrMissingColumn)
 			}
 			continue
 		}
 		if c.Identity {
-			return fmt.Errorf("column %s is an Identity, which the database numbers: %w", c.Name, ErrColumnType)
+			return nil, nil, fmt.Errorf("column %s is an Identity, which the database numbers: %w", c.Name, ErrColumnType)
 		}
 		v, err := value(ins.d, c, raw)
 		if err != nil {
-			return fmt.Errorf("column %s: %w", c.Name, err)
+			return nil, nil, fmt.Errorf("column %s: %w", c.Name, err)
 		}
-		key.WriteString(c.Name + " ")
 		cols = append(cols, c)
 		args = append(args, v)
 	}
-	return ins.exec(ctx, key.String(), cols, args)
+	return cols, args, nil
 }
 
-// exec runs the INSERT into cols, whose names make key, with args: the
-// statement held when it is key's, or else one prepared now, after the one
-// held is closed.
-func (ins *inserter) exec(ctx context.Context, key string, cols []ddl.Column, args []any) error {
-	if ins.stmt == nil || ins.key != key {
+// add puts the row of line n, args for cols, behind the rows waiting. It
+// sends those first where they are of other columns, and all of them once
+// they are as many as one INSERT takes.
+func (ins *inserter) add(ctx context.Context, n int, cols []ddl.Column, args []any) error {
+	var names strings.Builder
+	for _, c := range cols {
+		names.WriteString(c.Name + " ")
+	}
+	if key := names.String(); key != ins.key {
+		if err := ins.send(ctx); err != nil {
+			return err
+		}
+		ins.key = key
+	}
+	ins.cols, ins.args, ins.rows, ins.last = cols, append(ins.args, args...), ins.rows+1, n
+	if ins.rows < perInsert(ins.d, ins.most, len(cols)) {
+		return nil
+	}
+	return ins.send(ctx)
+}
+
+// send inserts the rows waiting, if there are any.
+func (ins *inserter) send(ctx context.Context) error {
+	if ins.rows == 0 {
+		return nil
+	}
+	if err := ins.exec(ctx); err != nil {
+		return ins.refused(ins.last-ins.rows+1, ins.last, err)
+	}
+	clear(ins.args) // so the values sent are not held
+	ins.args, ins.rows = ins.args[:0], 0
+	return nil
+}
+
+// exec runs the INSERT of the rows waiting: the statement held when it is
+// for their columns and their number, or else one prepared now, after the
+// one held is closed.
+func (ins *inserter) exec(ctx context.Context) error {
+	if held := strconv.Itoa(ins.rows) + " " + ins.key; ins.stmt == nil || ins.held != held {
 		if err := ins.close(); err != nil {
 			return err
 		}
-		stmt, err := ins.tx.PrepareContext(ctx, statement(ins.d, ins.t.Name, cols))
+		stmt, err := ins.tx.PrepareContext(ctx, statement(ins.d, ins.t.Name, ins.cols, ins.rows))
 		if err != nil {
 			return err
 		}
-		ins.key, ins.stmt = key, stmt
+		ins.held, ins.stmt = held, stmt
 	}
-	_, err := ins.stmt.ExecContext(ctx, args...)
+	_, err := ins.stmt.ExecContext(ctx, ins.args...)
 	return err
 }
 
-// statement is the INSERT of one row of table into cols, with a placeholder
-// for each, cast where DuckDB has the type and database/sql does not.
-func statement(d ddl.Dialect, table string, cols []ddl.Column) string {
+// perInsert is how many rows of cols columns one INSERT takes in d: most,
+// or as many as d's parameter limit holds where that is fewer, and one row
+// of no column, since DEFAULT VALUES makes one.
+func perInsert(d ddl.Dialect, most, cols int) int {
+	if cols == 0 {
+		return 1
+	}
+	limit := 65535 // PostgreSQL's. DuckDB took 100,000.
+	if d == ddl.SQLite {
+		limit = 32766
+	}
+	return max(1, min(most, limit/cols))
+}
+
+// statement is the INSERT of rows rows of table into cols, with a
+// placeholder for each value, cast where DuckDB has the type and
+// database/sql does not.
+func statement(d ddl.Dialect, table string, cols []ddl.Column, rows int) string {
 	if len(cols) == 0 {
 		return `INSERT INTO "` + table + `" DEFAULT VALUES`
 	}
 	names := make([]string, len(cols))
-	marks := make([]string, len(cols))
 	for i, c := range cols {
 		names[i] = `"` + c.Name + `"`
-		marks[i] = "?"
-		if d == ddl.Postgres {
-			marks[i] = "$" + strconv.Itoa(i+1)
-		}
-		if d == ddl.DuckDB {
-			marks[i] = duckCast(c.Type)
-		}
 	}
-	return `INSERT INTO "` + table + `" (` + strings.Join(names, ", ") + ") VALUES (" + strings.Join(marks, ", ") + ")"
+	tuples := make([]string, rows)
+	for row := range tuples {
+		marks := make([]string, len(cols))
+		for i, c := range cols {
+			switch d {
+			case ddl.Postgres:
+				marks[i] = "$" + strconv.Itoa(row*len(cols)+i+1)
+			case ddl.DuckDB:
+				marks[i] = duckCast(c.Type)
+			default:
+				marks[i] = "?"
+			}
+		}
+		tuples[row] = "(" + strings.Join(marks, ", ") + ")"
+	}
+	return `INSERT INTO "` + table + `" (` + strings.Join(names, ", ") + ") VALUES " + strings.Join(tuples, ", ")
 }
 
 func duckCast(t ddl.Type) string {
