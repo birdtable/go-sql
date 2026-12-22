@@ -267,6 +267,10 @@ func TestOpenRefusesAFileWhoseStoredDefinitionsCallARefusedFunction(t *testing.T
 			`CREATE TABLE g (a INTEGER, b VARCHAR AS (json_serialize_plan('SELECT 1')))`,
 		},
 		"generated column of write_log": {`CREATE TABLE g (a INTEGER, b VARCHAR AS (write_log('x')))`},
+		"last of many views":            append(plainViews(40), `CREATE VIEW vq AS SELECT * FROM query('SELECT 1')`),
+		"behind a hundred ASes in a name": {
+			`CREATE VIEW "` + strings.Repeat("as ", 100) + `" AS SELECT * FROM query('SELECT 1')`,
+		},
 	}
 	for _, letter := range letters() {
 		files["view named with "+letter] = []string{`CREATE VIEW "` + strings.Repeat(letter, 20) + `"` + refusedBody}
@@ -293,11 +297,24 @@ func TestOpenRefusesAFileWhoseStoredDefinitionsCallARefusedFunction(t *testing.T
 			t.Errorf("a file of a plain view named with %s answers %v, want 1", letter, got)
 		}
 	}
+	r = open(t, stored(t, append(plainViews(40), `CREATE VIEW "`+strings.Repeat("as ", 100)+`" AS SELECT 7 AS x`)...), limits())
+	if got := one(t, r, `SELECT v39.x + w.x FROM v39, "`+strings.Repeat("as ", 100)+`" AS w`); fmt.Sprint(got) != "46" {
+		t.Errorf("a file of 41 plain views, one named with a hundred ASes, answers %v, want 46", got)
+	}
 	text := strings.Repeat("ɐ", 50)
 	r = open(t, stored(t, `CREATE VIEW v AS SELECT '`+text+`' AS x`), limits())
 	if got := one(t, r, `SELECT x FROM v`); got != text {
 		t.Errorf("a file of a plain view of 50 turned a letters answers %v, want them", got)
 	}
+}
+
+// plainViews makes n views, v0 and on, each of its own number as x.
+func plainViews(n int) []string {
+	stmts := make([]string, n)
+	for i := range stmts {
+		stmts[i] = fmt.Sprintf(`CREATE VIEW v%d AS SELECT %d AS x`, i, i)
+	}
+	return stmts
 }
 
 // letters change their length in bytes when Go upper-cases them: the
