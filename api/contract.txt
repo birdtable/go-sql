@@ -25,11 +25,11 @@ ddl	TestSQLiteRunsTheStatementsAgainAndNumbersRows	all	The statements run again 
 ddl	TestSQLiteTakesEveryKeywordAsAName	all	A table, column or index may be named for any SQLite keyword.
 ddl	TestThePostgresViewRowsAreWhatRenderJSONWrites	all	The script run in PostgreSQL is the text RenderJSON and RenderViews write for it, the views made twice, with asserts that the table, column and view comments come back as declared.
 load	TestBulkGivesAColumnLeftOutWhatLinesDoes	all	A column of any type that a line leaves out is stored by Bulk as by Lines, its Default or NULL, and an explicit null in a column with a Default stays NULL.
-load	TestBulkKeepsToTheDialectsParameterLimit	allBulk sends fewer rows a statement where 100 would pass the dialect's parameter limit, SQLite's 32766 or PostgreSQL's 65535, and may fill that limit exactly.
+load	TestBulkKeepsToTheDialectsParameterLimit	all	Bulk sends fewer rows a statement where 100 would pass the dialect's parameter limit, SQLite's 32766 or PostgreSQL's 65535, and may fill that limit exactly.
 load	TestBulkMakesTheRowsLinesMakes	all	Bulk makes the rows Lines makes of the same data, Identity numbers among them, where two sets of columns take turns too.
 load	TestBulkNamesTheRowsRefusedAndLinesTheLine	all	Rows the database refuses fail Bulk as a *ChunkError of the statement's first and last line, through which errors.As reaches the driver's error, also where a later line is bad; after a rollback, Lines names the line.
 load	TestBulkPreparesOneStatementForNullableColumnsThatComeAndGo	all	Lines that name different Nullable columns go in one INSERT of up to 100 rows, prepared again only for another number of rows or a column no line before has named, and a column no line names is not in it.
-load	TestBulkSendsUpTo100RowsAStatement	allBulk sends up to 100 rows a statement, and holds one prepared statement open at a time, closed before it returns.
+load	TestBulkSendsUpTo100RowsAStatement	all	Bulk sends up to 100 rows a statement, and holds one prepared statement open at a time, closed before it returns.
 load	TestBulkStopsWhenItsContextEnds	all	Bulk given a cancelled context inserts nothing, and its error is the context's.
 load	TestBulkTakesLinesThatNameNoColumnOneByOne	all	Bulk makes a line that names no column a row of every Default, in line order.
 load	TestBulkWritesEachDialectsStatement	all	Bulk gives PostgreSQL placeholders numbered across a statement's rows, and DuckDB a cast in each row where it has the type.
@@ -42,7 +42,7 @@ load	TestLinesStoresEachKindAsSQLiteKeepsIt	all	Each type's JSON kind is stored 
 load	TestLinesTakesALineThatNamesNoColumn	all	An empty input inserts nothing, and a line that names no column is a row of every Default.
 load	TestLinesWritesEachDialectsStatement	all	PostgreSQL is given numbered placeholders and DuckDB a cast where it has the type, each with the arguments its columns take.
 load/duckdbtest	TestBulkGivesAColumnLeftOutWhatLinesDoesInDuckDB	all	In DuckDB, which takes DEFAULT among the values of several rows, a column a line leaves out is stored by Bulk as by Lines.
-load/duckdbtest	TestBulkMakesTheRowsLinesMakesInDuckDB	allIn DuckDB, Bulk makes the rows Lines makes of the same data, of each type and of nulls among values.
+load/duckdbtest	TestBulkMakesTheRowsLinesMakesInDuckDB	all	In DuckDB, Bulk makes the rows Lines makes of the same data, of each type and of nulls among values.
 load/duckdbtest	TestBulkNamesTheRowsDuckDBRefusesAndLinesTheLine	all	In DuckDB, rows refused fail Bulk as a *ChunkError through which errors.As reaches the *duckdb.Error and its type, and after a rollback Lines names the line.
 migrate	TestAFailedStepLeavesTheVersionAndTablesAsTheyWere	all	A step that fails leaves the version where it was and the tables as they were.
 migrate	TestRunGivesAFreshDatabaseEveryStep	all	A fresh database is given every step.

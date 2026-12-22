@@ -190,7 +190,7 @@ func insert(ctx context.Context, data []byte, ins inserter) (int, error) {
 	if _, err := ddl.Render(d, []ddl.Table{t}); err != nil {
 		return 0, fmt.Errorf("load: %w", err)
 	}
-	ins.given = map[string]bool{}
+	ins.named = map[string]bool{}
 	n, err := ins.lines(ctx, data)
 	closed := ins.close()
 	switch {
@@ -205,8 +205,9 @@ func insert(ctx context.Context, data []byte, ins inserter) (int, error) {
 // inserter sends up to most rows an INSERT. The rows waiting are args, of
 // the lines up to last, all of the columns cols, whose names make key. It
 // holds one prepared INSERT, stmt, for the columns, number of rows and places
-// of DEFAULT that make held, and no other, so lines naming many sets open no more than one
-// in the caller's transaction, which on PostgreSQL holds it on the server.
+// of DEFAULT that make held, and no other, so lines naming many sets open no
+// more than one in the caller's transaction, which on PostgreSQL holds it on
+// the server.
 type inserter struct {
 	d       ddl.Dialect
 	t       ddl.Table
@@ -221,7 +222,7 @@ type inserter struct {
 	rows int
 	last int
 
-	given map[string]bool // the columns some row has given a value, by name
+	named map[string]bool // the columns some line so far has named
 
 	held string
 	stmt *sql.Stmt
@@ -312,6 +313,7 @@ func (ins *inserter) row(line map[string]jsontext.Value) ([]ddl.Column, []any, e
 		if err != nil {
 			return nil, nil, fmt.Errorf("column %s: %w", c.Name, err)
 		}
+		ins.named[c.Name] = true
 		cols = append(cols, c)
 		args = append(args, v)
 	}
@@ -384,19 +386,14 @@ func (ins *inserter) exec(ctx context.Context) error {
 }
 
 // used is the columns of the rows waiting and their args, without the
-// columns no row has given a value so far, which take the same value when the
-// INSERT does not name them. A column stays once a row has given it one, so
-// the columns grow and the statement does not change back and forth. It keeps
-// one column at least.
+// columns no line so far has named, which take the same value when the INSERT
+// does not name them. A column stays once a line has named it, so the columns
+// grow and the statement does not change back and forth. It keeps one column
+// at least.
 func (ins *inserter) used() ([]ddl.Column, []any) {
 	var keep []int
 	for i, c := range ins.cols {
-		for at := i; at < len(ins.args) && !ins.given[c.Name]; at += len(ins.cols) {
-			if arg := ins.args[at]; arg != (byDefault{}) && (arg != nil || c.Default != nil) {
-				ins.given[c.Name] = true
-			}
-		}
-		if ins.given[c.Name] {
+		if ins.named[c.Name] {
 			keep = append(keep, i)
 		}
 	}

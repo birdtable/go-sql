@@ -101,6 +101,22 @@ func TestBulkPreparesOneStatementForNullableColumnsThatComeAndGo(t *testing.T) {
 	}
 }
 
+// The live table may have a default the ddl.Table does not declare, which a
+// column no INSERT names would take in place of the line's null.
+func TestANullALineNamesIsSent(t *testing.T) {
+	t.Parallel()
+	const want = `INSERT INTO "rows" ("label", "n") VALUES (?, ?) [a <nil>]`
+	for name, f := range map[string]func(context.Context, *sql.Tx, ddl.Dialect, ddl.Table, []byte) (int, error){"Lines": load.Lines, "Bulk": load.Bulk} {
+		rec, tx := recorded(t)
+		if n, err := f(t.Context(), tx, ddl.DuckDB, every(), []byte(`{"label":"a","n":null}`)); err != nil || n != 1 {
+			t.Errorf("%s = %d, %v, want 1 row", name, n, err)
+		}
+		if got := strings.Join(rec.execs, "\n"); got != want {
+			t.Errorf("%s ran %s, want %s", name, got, want)
+		}
+	}
+}
+
 // leftOut is every with a Nullable column that has a Default too, and 250
 // lines that each leave out one column, or every one but label, in turn.
 func leftOut() (ddl.Table, []byte) {
