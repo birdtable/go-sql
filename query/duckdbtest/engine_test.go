@@ -301,10 +301,14 @@ func TestOpenRefusesAFileWhoseStoredDefinitionsCallARefusedFunction(t *testing.T
 	if got := one(t, r, `SELECT v39.x + w.x FROM v39, "`+strings.Repeat("as ", 100)+`" AS w`); fmt.Sprint(got) != "46" {
 		t.Errorf("a file of 41 plain views, one named with a hundred ASes, answers %v, want 46", got)
 	}
-	text := strings.Repeat("ɐ", 50)
-	r = open(t, stored(t, `CREATE VIEW v AS SELECT '`+text+`' AS x`), limits())
-	if got := one(t, r, `SELECT x FROM v`); got != text {
-		t.Errorf("a file of a plain view of 50 turned a letters answers %v, want them", got)
+	for name, text := range map[string]string{
+		"50 turned a letters":                 strings.Repeat("ɐ", 50),
+		"20,000 letters, which goes in alone": strings.Repeat("x", 20_000),
+	} {
+		r := open(t, stored(t, `CREATE VIEW v AS SELECT '`+text+`' AS x`), limits())
+		if got := one(t, r, `SELECT x FROM v`); got != text {
+			t.Errorf("a file of a plain view of %s does not answer them", name)
+		}
 	}
 }
 

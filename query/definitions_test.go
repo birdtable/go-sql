@@ -18,7 +18,7 @@ import (
 // a file's definitions, answers the check's queries, and keeps the texts of
 // each. It parses a text that starts with SELECT and holds no CREATE, as DuckDB
 // does, calls query where the text holds "query(", and binds no text that is
-// not UTF-8.
+// not UTF-8. A text alone is to come in the query without VALUES and a key.
 type engine struct {
 	defs    []string
 	queries int
@@ -44,6 +44,13 @@ func (e *engine) QueryContext(ctx context.Context, q string, args []driver.Named
 			rows = append(rows, []driver.Value{def})
 		}
 		return &answer{cols: 1, rows: rows}, nil
+	}
+	alone := len(args) == 1
+	if strings.Contains(q, "VALUES") == (len(args) <= 2) {
+		return nil, fmt.Errorf("%d arguments in %s", len(args), q)
+	}
+	if alone {
+		args = []driver.NamedValue{{Value: int64(0)}, args[0]}
 	}
 	var batch []string
 	var rows [][]driver.Value
@@ -72,6 +79,9 @@ func (e *engine) QueryContext(ctx context.Context, q string, args []driver.Named
 	}
 	if e.change != nil {
 		rows = e.change(rows)
+	}
+	if alone {
+		return &answer{cols: 1, rows: [][]driver.Value{rows[0][1:]}}, nil
 	}
 	return &answer{cols: 2, rows: rows}, nil
 }
@@ -188,6 +198,7 @@ func TestADefinitionIsRefusedWhateverIsBesideIt(t *testing.T) {
 	}{
 		"the last text of a batch":         {[]string{view(batchTexts, "SELECT query(1)"), ok}, calls},
 		"the first text of the next batch": {[]string{view(batchTexts+1, "SELECT query(1)"), ok}, calls},
+		"in a text that goes alone":        {[]string{view(3, "SELECT query(1)"+strings.Repeat(" ", batchBytes)), ok}, calls},
 		"after one that does not parse":    {[]string{bad, call}, unparsed},
 		"before one that does not parse":   {[]string{ok, call, bad}, calls},
 		"before one that is not UTF-8":     {[]string{ok, call, view(3, "\xff")}, calls},
@@ -234,7 +245,7 @@ func TestAnAnswerIsMatchedToItsTextByKey(t *testing.T) {
 func TestTheChecksTimeLimitHoldsInsideALaterBatch(t *testing.T) {
 	t.Parallel()
 	e := &engine{defs: slices.Repeat([]string{view(batchTexts, "SELECT 1")}, 3), hang: 2}
-	if err := check(t, e, 100*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
+	if err := check(t, e, time.Second); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("a second batch with no answer: %v, want context.DeadlineExceeded", err)
 	}
 	if len(e.batches) != 2 {

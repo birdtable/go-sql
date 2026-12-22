@@ -293,8 +293,14 @@ func batches(defs []string) iter.Seq[[]text] {
 // parse is json_serialize_sql's answer to each text of batch, asked in one
 // query. A text goes in with its place in batch and its answer comes back
 // with it, so the order of the rows says nothing; a place with no answer,
-// or with two, is an error.
+// or with two, is an error. A text alone goes in a query of its own form,
+// since VALUES would take a long one half as long again.
 func (r *Runner) parse(ctx context.Context, batch []text) (outs []string, err error) {
+	if len(batch) == 1 {
+		var out string
+		err := r.conn.QueryRowContext(ctx, `SELECT json_serialize_sql(?)::VARCHAR`, batch[0].sql).Scan(&out)
+		return []string{out}, err
+	}
 	args := make([]any, 0, 2*len(batch))
 	for i, t := range batch {
 		args = append(args, i, t.sql)
