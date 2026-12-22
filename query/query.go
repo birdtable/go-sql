@@ -298,8 +298,8 @@ func (r *Runner) parse(ctx context.Context, batch []text) (outs []string, err er
 	for i, t := range batch {
 		args = append(args, i, t.sql)
 	}
-	rows, err := r.conn.QueryContext(ctx, `SELECT k, json_serialize_sql(t)::VARCHAR FROM (VALUES (?::INTEGER, ?::VARCHAR)`+
-		strings.Repeat(`, (?::INTEGER, ?::VARCHAR)`, len(batch)-1)+`) AS v(k, t)`, args...)
+	values := "(?::INTEGER, ?::VARCHAR)" + strings.Repeat(", (?::INTEGER, ?::VARCHAR)", len(batch)-1)
+	rows, err := r.conn.QueryContext(ctx, `SELECT k, json_serialize_sql(t)::VARCHAR FROM (VALUES `+values+`) AS v(k, t)`, args...) //nolint:gosec // G202: values is a const placeholder, repeated; every text is bound
 	if err != nil {
 		return nil, err
 	}
