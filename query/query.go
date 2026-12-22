@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"math/big"
 	"reflect"
 	"strconv"
@@ -172,9 +173,22 @@ func (r *Runner) checkDefinitions(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("query: read the file's views and macros: %w", err)
 	}
-	for _, def := range defs {
-		if err := r.checkDefinition(ctx, def); err != nil {
-			return err
+	parsed := false
+	for batch := range batches(defs) {
+		outs, err := r.parse(ctx, batch)
+		if err != nil {
+			return fmt.Errorf("query: parse a stored definition: %w", errors.Join(err, ctx.Err()))
+		}
+		for i, t := range batch {
+			ok, err := checkText(outs[i])
+			if err != nil {
+				return err
+			}
+			parsed = parsed || ok
+			if t.last && !parsed {
+				return fmt.Errorf("%w: a view or macro of the file does not parse", ErrNotOneSelect)
+			}
+			parsed = parsed && !t.last
 		}
 	}
 	return nil
@@ -202,39 +216,140 @@ func (r *Runner) definitions(ctx context.Context) (defs []string, err error) {
 	return defs, rows.Err()
 }
 
-// checkDefinition walks every text of def that DuckDB parses: def, def as
-// a SELECT's expression, and what follows each AS in it. An AS is found in
-// def's own bytes, in ASCII, so a letter whose upper case is of another
-// length moves no cut.
-func (r *Runner) checkDefinition(ctx context.Context, def string) error {
-	texts := []string{def, "SELECT " + def}
-	for i := 0; i+1 < len(def); i++ {
+// A text is one that checkDefinitions walks if DuckDB parses it. last says
+// it is the last of its definition's.
+type text struct {
+	sql  string
+	last bool
+}
+
+// texts is every text of each definition in turn: the definition, it as a
+// SELECT's expression, and what follows each AS in it.
+func texts(defs []string) iter.Seq[text] {
+	return func(yield func(text) bool) {
+		for _, def := range defs {
+			if !yield(text{sql: def}) {
+				return
+			}
+			next, at := "SELECT "+def, 0
+			for at >= 0 {
+				sql := next
+				if at = afterAS(def, at); at >= 0 {
+					next = def[at:]
+				}
+				if !yield(text{sql: sql, last: at < 0}) {
+					return
+				}
+			}
+		}
+	}
+}
+
+// afterAS is where the first AS of def at from or later ends, or -1. An AS
+// is found in def's own bytes, in ASCII, inside a word too, so a letter
+// whose upper case is of another length moves no cut.
+func afterAS(def string, from int) int {
+	for i := from; i+1 < len(def); i++ {
 		if def[i]|0x20 == 'a' && def[i+1]|0x20 == 's' {
-			texts = append(texts, def[i+2:])
+			return i + 2
 		}
 	}
-	parsed := false
-	for _, text := range texts {
+	return -1
+}
+
+// batchTexts and batchBytes bound the texts of one query of parse. The
+// texts of one definition add up to the square of its length, and DuckDB's
+// parse of a text is some 160 times its size, so a file's texts all at once
+// could pass any memory limit.
+const (
+	batchTexts = 64
+	batchBytes = 16 << 10
+)
+
+// batches is texts in order, as many at a time as the two bounds let one
+// query hold, each batch made as it is asked for. A text longer than
+// batchBytes is a batch alone. One that is not UTF-8, which the driver does
+// not bind, starts a batch, so the texts before it are answered first.
+func batches(defs []string) iter.Seq[[]text] {
+	return func(yield func([]text) bool) {
+		var batch []text
+		n := 0
+		for t := range texts(defs) {
+			if len(batch) == batchTexts || len(batch) > 0 && (n+len(t.sql) > batchBytes || !utf8.ValidString(t.sql)) {
+				if !yield(batch) {
+					return
+				}
+				batch, n = nil, 0
+			}
+			batch = append(batch, t)
+			n += len(t.sql)
+		}
+		if len(batch) > 0 {
+			yield(batch)
+		}
+	}
+}
+
+// parse is json_serialize_sql's answer to each text of batch, asked in one
+// query. A text goes in with its place in batch and its answer comes back
+// with it, so the order of the rows says nothing; a place with no answer,
+// or with two, is an error. A text alone goes in a query of its own form,
+// since VALUES would take a long one half as long again.
+func (r *Runner) parse(ctx context.Context, batch []text) (outs []string, err error) {
+	if len(batch) == 1 {
 		var out string
-		if err := r.conn.QueryRowContext(ctx, `SELECT json_serialize_sql(?)::VARCHAR`, text).Scan(&out); err != nil {
-			return fmt.Errorf("query: parse a stored definition: %w", errors.Join(err, ctx.Err()))
-		}
-		var p struct {
-			Error      *bool `json:"error"`
-			Statements []any `json:"statements"`
-		}
-		if json.Unmarshal([]byte(out), &p) != nil || p.Error == nil || *p.Error {
-			continue
-		}
-		parsed = true
-		if name, ok := refusedCall(p.Statements); ok {
-			return fmt.Errorf("%w: the file's view or macro calls %s, which the runner refuses by name", ErrNotOneSelect, name)
-		}
+		err := r.conn.QueryRowContext(ctx, `SELECT json_serialize_sql(?)::VARCHAR`, batch[0].sql).Scan(&out)
+		return []string{out}, err
 	}
-	if !parsed {
-		return fmt.Errorf("%w: a view or macro of the file does not parse", ErrNotOneSelect)
+	args := make([]any, 0, 2*len(batch))
+	for i, t := range batch {
+		args = append(args, i, t.sql)
 	}
-	return nil
+	values := "(?::INTEGER, ?::VARCHAR)" + strings.Repeat(", (?::INTEGER, ?::VARCHAR)", len(batch)-1)
+	rows, err := r.conn.QueryContext(ctx, `SELECT k, json_serialize_sql(t)::VARCHAR FROM (VALUES `+values+`) AS v(k, t)`, args...) //nolint:gosec // G202: values is a const placeholder, repeated; every text is bound
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	answers := make(map[int]string, len(batch))
+	for rows.Next() {
+		var k int
+		var out string
+		if err := rows.Scan(&k, &out); err != nil {
+			return nil, err
+		}
+		if _, ok := answers[k]; ok || k < 0 || k >= len(batch) {
+			return nil, fmt.Errorf("DuckDB's answer for text %d of %d is a second one, or no text's", k, len(batch))
+		}
+		answers[k] = out
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range batch {
+		out, ok := answers[i]
+		if !ok {
+			return nil, fmt.Errorf("DuckDB gave no answer for text %d of %d", i, len(batch))
+		}
+		outs = append(outs, out)
+	}
+	return outs, nil
+}
+
+// checkText is whether out, json_serialize_sql's answer to one text, is a
+// parse, and ErrNotOneSelect where that parse calls a refused function.
+func checkText(out string) (parsed bool, err error) {
+	var p struct {
+		Error      *bool `json:"error"`
+		Statements []any `json:"statements"`
+	}
+	if json.Unmarshal([]byte(out), &p) != nil || p.Error == nil || *p.Error {
+		return false, nil
+	}
+	if name, ok := refusedCall(p.Statements); ok {
+		return true, fmt.Errorf("%w: the file's view or macro calls %s, which the runner refuses by name", ErrNotOneSelect, name)
+	}
+	return true, nil
 }
 
 // lockDown takes the Runner's one connection and makes the lockdown

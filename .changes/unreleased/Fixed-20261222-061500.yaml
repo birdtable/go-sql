@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`query.Open` checks the views, macros and generated columns of a file with fewer queries, up to 64 texts of them at a time instead of one, so it opens a file with many views faster. The same texts are checked and the same files are refused.'
+time: 2026-12-22T06:15:00.000000+00:00
