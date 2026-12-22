@@ -30,7 +30,7 @@ jobs:
       leg-script: '{"macos-latest": ".github/duckdb.sh"}'
       vuln-goos: '["darwin", "linux", "windows"]'
       extra-checks: '[{"task":"ci-databases", "timeout":10, "paths":["**"]}, {"task":"ci-checks", "systems":["ubuntu-latest"], "timeout":10, "paths":["**"]}, {"task":"ci-checks-lint", "systems":["windows-latest"], "timeout":10, "paths":["**"]}, {"task":"ci-checks-gate", "systems":["windows-latest"], "timeout":10, "paths":["**"]}, {"task":"ci-checks-vet", "systems":["windows-latest"], "timeout":10, "paths":["**"]}, {"task":"ci-checks-rest", "systems":["windows-latest"], "timeout":10, "paths":["**"]}]'
-  verdict:
+  nightly-verdict:
     if: always()
     needs: nightly
     runs-on: ubuntu-latest
