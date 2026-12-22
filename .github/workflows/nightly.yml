@@ -49,7 +49,6 @@ jobs:
     steps:
       - uses: birdtable/ci/actions/nightly-report@main
         with:
-          ref: 4fd87015dc8c24fac38f2cf29ba79f15dc496982
           result: ${{ needs.nightly.result }}
           moved: ${{ needs.nightly.outputs.moved }}
           unused-skips: ${{ needs.nightly.outputs.unused-skips }}
