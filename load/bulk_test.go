@@ -79,13 +79,24 @@ func TestBulkPreparesOneStatementForNullableColumnsThatComeAndGo(t *testing.T) {
 	for i := 1; i <= 300; i++ {
 		turns[i] = fmt.Sprintf([]string{`{"label":"l%d"}`, `{"label":"l%d","n":1}`, `{"label":"l%d","r":1,"ok":true}`}[i%3], i)
 	}
-	for _, d := range []ddl.Dialect{ddl.SQLite, ddl.Postgres, ddl.DuckDB} {
-		rec, tx := recorded(t)
-		if n, err := load.Bulk(t.Context(), tx, d, every(), labels(300, turns)); err != nil || n != 300 {
-			t.Errorf("Bulk = %d, %v, want 300 rows", n, err)
-		}
-		if len(rec.execs) != 3 || rec.prepared != 1 {
-			t.Errorf("Bulk ran %d statements and prepared %d, want 3 and 1", len(rec.execs), rec.prepared)
+	for name, c := range map[string]struct {
+		instead  map[int]string
+		prepared int
+	}{
+		"three sets of columns in turn":              {turns, 1},
+		"a column named once, in the second hundred": {map[int]string{150: `{"label":"l150","n":1}`}, 2},
+	} {
+		for _, d := range []ddl.Dialect{ddl.SQLite, ddl.Postgres, ddl.DuckDB} {
+			rec, tx := recorded(t)
+			if n, err := load.Bulk(t.Context(), tx, d, every(), labels(300, c.instead)); err != nil || n != 300 {
+				t.Errorf("%s: Bulk = %d, %v, want 300 rows", name, n, err)
+			}
+			if len(rec.execs) != 3 || rec.prepared != c.prepared {
+				t.Errorf("%s: Bulk ran %d statements and prepared %d, want 3 and %d", name, len(rec.execs), rec.prepared, c.prepared)
+			}
+			if strings.Contains(strings.Join(rec.execs, "\n"), `"doc"`) {
+				t.Errorf("%s: Bulk names doc, which no line does", name)
+			}
 		}
 	}
 }

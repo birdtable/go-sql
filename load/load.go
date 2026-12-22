@@ -39,11 +39,17 @@
 // # Bulk
 //
 // [Bulk] takes what Lines takes and makes the same rows, in line order, with
-// fewer statements. It sends consecutive lines that name the same columns in
-// one INSERT, up to 100 of them, and fewer where the columns are so many
-// that 100 rows would pass the dialect's parameter limit. A line that names
-// no column goes alone. It too holds one prepared INSERT open at a time, and
-// prepares a new one for another set of columns or another number of rows.
+// fewer statements. It sends consecutive lines in one INSERT, up to 100 of
+// them, and fewer where the columns are so many that 100 rows would pass the
+// dialect's parameter limit. The lines need not name the same columns: where
+// one leaves out a column that another names, its row has DEFAULT there if
+// the column has a Default, and NULL if not. SQLite takes no DEFAULT there,
+// so in SQLite a line that names other columns with a Default than the line
+// before it starts a new INSERT.
+//
+// Bulk too holds one prepared INSERT open at a time. It prepares a new one
+// for another number of rows, for a column no line before has named, and
+// where other rows take a Default.
 //
 // A line Lines refuses before the database sees it is the same
 // *jsonl.LineError from Bulk. The lines waiting before it are sent first, so
@@ -198,8 +204,8 @@ func insert(ctx context.Context, data []byte, ins inserter) (int, error) {
 
 // inserter sends up to most rows an INSERT. The rows waiting are args, of
 // the lines up to last, all of the columns cols, whose names make key. It
-// holds one prepared INSERT, stmt, for the columns and number of rows that
-// make held, and no other, so lines naming many sets open no more than one
+// holds one prepared INSERT, stmt, for the columns, number of rows and places
+// of DEFAULT that make held, and no other, so lines naming many sets open no more than one
 // in the caller's transaction, which on PostgreSQL holds it on the server.
 type inserter struct {
 	d       ddl.Dialect

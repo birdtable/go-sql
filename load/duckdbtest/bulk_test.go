@@ -133,25 +133,25 @@ func TestBulkNamesTheRowsDuckDBRefusesAndLinesTheLine(t *testing.T) {
 //
 //nolint:paralleltest // serial: it times each load, so nothing runs beside it
 func TestTimes(t *testing.T) {
-	for _, rows := range sizes() {
+	for _, f := range files() {
 		for _, l := range loaders() {
 			r := testing.Benchmark(func(b *testing.B) {
 				b.Helper()
-				times(b, l.load, rows)
+				times(b, l.load, f)
 			})
 			if r.N == 0 {
-				t.Errorf("%s of %d rows failed", l.name, rows)
+				t.Errorf("%s of %d rows failed", l.name, f.rows)
 			}
 			ms := float64(r.NsPerOp()) / 1e6
-			t.Logf("%s, %d rows: %.0f ms a load, %.3f ms a row, over %d loads", l.name, rows, ms, ms/float64(rows), r.N)
+			t.Logf("%s, %d rows, columns %s: %.0f ms a load, %.3f ms a row, over %d loads", l.name, f.rows, f.columns(), ms, ms/float64(f.rows), r.N)
 		}
 	}
 }
 
 func BenchmarkLoad(b *testing.B) {
-	for _, rows := range sizes() {
+	for _, f := range files() {
 		for _, l := range loaders() {
-			b.Run(fmt.Sprintf("%s/%d", l.name, rows), func(b *testing.B) { times(b, l.load, rows) })
+			b.Run(fmt.Sprintf("%s/%s/%d", l.name, f.columns(), f.rows), func(b *testing.B) { times(b, l.load, f) })
 		}
 	}
 }
@@ -161,14 +161,26 @@ type loader struct {
 	load func(context.Context, *sql.Tx, ddl.Dialect, ddl.Table, []byte) (int, error)
 }
 
-// sizes are the rows of one generated file a caller loads, as it grew.
-func sizes() []int { return []int{2226, 4643, 8905} }
+// file is generated lines to load. Where run is not 0, the columns the lines
+// name change after every run of them.
+type file struct{ rows, run int }
+
+func (f file) columns() string {
+	if f.run == 0 {
+		return "same"
+	}
+	return "mixed"
+}
+
+// files are one generated file a caller loads, as it grew, then another
+// whose columns change some 675 times, and as many rows with no change.
+func files() []file { return []file{{2226, 0}, {4643, 0}, {8905, 0}, {9449, 14}, {9449, 0}} }
 
 func loaders() []loader { return []loader{{"Lines", load.Lines}, {"Bulk", load.Bulk}} }
 
-// times loads rows generated lines into an empty table each round, in a
-// transaction it rolls back.
-func times(b *testing.B, with func(context.Context, *sql.Tx, ddl.Dialect, ddl.Table, []byte) (int, error), rows int) {
+// times loads the lines of f into an empty table each round, in a transaction
+// it rolls back.
+func times(b *testing.B, with func(context.Context, *sql.Tx, ddl.Dialect, ddl.Table, []byte) (int, error), f file) {
 	b.Helper()
 	db, err := sql.Open("duckdb", "")
 	if err != nil {
@@ -185,8 +197,15 @@ func times(b *testing.B, with func(context.Context, *sql.Tx, ddl.Dialect, ddl.Ta
 		}
 	}
 	var data strings.Builder
-	for i := range rows {
-		fmt.Fprintf(&data, `{"label":"the generated row %d","n":%d,"r":1.5,"ok":true,"tags":["a","b"],"doc":{"k":[1,2,3]}}`+"\n", i, i)
+	members := []string{`,"r":1.5`, `,"ok":true`, `,"tags":["a","b"]`, `,"doc":{"k":[1,2,3]}`}
+	for i := range f.rows {
+		fmt.Fprintf(&data, `{"label":"the generated row %d","n":%d`, i, i)
+		for m, member := range members {
+			if f.run == 0 || i/f.run%len(members) != m {
+				data.WriteString(member)
+			}
+		}
+		data.WriteString("}\n")
 	}
 	for b.Loop() {
 		tx, err := db.BeginTx(b.Context(), nil)
@@ -194,8 +213,8 @@ func times(b *testing.B, with func(context.Context, *sql.Tx, ddl.Dialect, ddl.Ta
 			b.Fatal(err)
 		}
 		n, err := with(b.Context(), tx, ddl.DuckDB, every(), []byte(data.String()))
-		if err != nil || n != rows {
-			b.Fatalf("loaded %d, %v, want %d rows", n, err, rows)
+		if err != nil || n != f.rows {
+			b.Fatalf("loaded %d, %v, want %d rows", n, err, f.rows)
 		}
 		if err := tx.Rollback(); err != nil {
 			b.Fatal(err)
