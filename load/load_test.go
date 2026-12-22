@@ -174,6 +174,11 @@ func TestLinesRefusesABadLineAndNamesIt(t *testing.T) {
 			if strings.Contains(err.Error(), "secret") {
 				t.Errorf("Lines = %v, which says what the line holds", err)
 			}
+			_, tx = sqlite(t, table)
+			_, bulkErr := load.Bulk(t.Context(), tx, ddl.SQLite, table, []byte(good+c.line+"\n"+good))
+			if !errors.As(bulkErr, &line) || bulkErr.Error() != err.Error() {
+				t.Errorf("Bulk = %v, want what Lines answers, %v", bulkErr, err)
+			}
 		})
 	}
 }

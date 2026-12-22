@@ -24,6 +24,13 @@ ddl	TestSQLiteRefusesWhatAColumnForbids	all	SQLite refuses a value of another ty
 ddl	TestSQLiteRunsTheStatementsAgainAndNumbersRows	all	The statements run again on a database that has them, and an identity is numbered by the database.
 ddl	TestSQLiteTakesEveryKeywordAsAName	all	A table, column or index may be named for any SQLite keyword.
 ddl	TestThePostgresViewRowsAreWhatRenderJSONWrites	all	The script run in PostgreSQL is the text RenderJSON and RenderViews write for it, the views made twice, with asserts that the table, column and view comments come back as declared.
+load	TestBulkKeepsToTheDialectsParameterLimit	all	Bulk sends fewer rows a statement where 100 would pass the dialect's parameter limit, SQLite's 32766 or PostgreSQL's 65535, and may fill that limit exactly.
+load	TestBulkMakesTheRowsLinesMakes	all	Bulk makes the rows Lines makes of the same data, Identity numbers among them, where two sets of columns take turns too.
+load	TestBulkNamesTheRowsRefusedAndLinesTheLine	all	Rows the database refuses fail Bulk as a *ChunkError of the statement's first and last line, through which errors.As reaches the driver's error, also where a later line is bad; after a rollback, Lines names the line.
+load	TestBulkSendsUpTo100RowsAStatement	all	Bulk sends up to 100 rows a statement, and holds one prepared statement open at a time, closed before it returns.
+load	TestBulkStopsWhenItsContextEnds	all	Bulk given a cancelled context inserts nothing, and its error is the context's.
+load	TestBulkTakesLinesThatNameNoColumnOneByOne	all	Bulk makes a line that names no column a row of every Default, in line order.
+load	TestBulkWritesEachDialectsStatement	all	Bulk gives PostgreSQL placeholders numbered across a statement's rows, and DuckDB a cast in each row where it has the type.
 load	TestLinesHoldsOneStatementOpen	all	Lines holds one prepared statement open at a time, however many sets of columns its lines name, and closes it before it returns.
 load	TestLinesLoadsLinesThatAlternateTwoSetsOfColumns	all	Lines that alternate two sets of columns each become the row they name.
 load	TestLinesPassesOnTheDatabasesRefusalOnItsLine	all	A row the database refuses fails the call as a *jsonl.LineError on its line, whose Err is the driver's error as it gave it, which may quote the line's values, and none of this package's.
@@ -32,6 +39,8 @@ load	TestLinesRefusesATableRenderRefusesAndADialectItDoesNotKnow	all	A table Ren
 load	TestLinesStoresEachKindAsSQLiteKeepsIt	all	Each type's JSON kind is stored as SQLite keeps it, null as NULL, a column left out takes its Default or NULL, a time and a length of time to the millisecond, and a json value as the bytes jsonl gives.
 load	TestLinesTakesALineThatNamesNoColumn	all	An empty input inserts nothing, and a line that names no column is a row of every Default.
 load	TestLinesWritesEachDialectsStatement	all	PostgreSQL is given numbered placeholders and DuckDB a cast where it has the type, each with the arguments its columns take.
+load/duckdbtest	TestBulkMakesTheRowsLinesMakesInDuckDB	all	In DuckDB, Bulk makes the rows Lines makes of the same data, of each type and of nulls among values.
+load/duckdbtest	TestBulkNamesTheRowsDuckDBRefusesAndLinesTheLine	all	In DuckDB, rows refused fail Bulk as a *ChunkError through which errors.As reaches the *duckdb.Error and its type, and after a rollback Lines names the line.
 migrate	TestAFailedStepLeavesTheVersionAndTablesAsTheyWere	all	A step that fails leaves the version where it was and the tables as they were.
 migrate	TestRunGivesAFreshDatabaseEveryStep	all	A fresh database is given every step.
 migrate	TestRunMakesOnlyTheStepsPastTheDatabasesVersion	all	A database at version k is given the steps after k and no other.
