@@ -6,9 +6,9 @@
 //
 // DuckDB's own settings do the lockdown. [Open] opens the file with
 // access_mode READ_ONLY, extension autoload, autoinstall and unsigned
-// extensions off, temp_directory empty and enable_external_access off already
-// in force, so the file's first bytes load nothing and no query spills to
-// disk, then sets, in this order, enable_external_access off, LocalFileSystem disabled, extension autoload, autoinstall and
+// extensions off and enable_external_access off already in force, so the
+// file's first bytes load nothing, then sets, in this order, enable_external_access
+// off, LocalFileSystem disabled, extension autoload, autoinstall and
 // community extensions off, memory_limit and threads from [Limits], and
 // lock_configuration on last. It reads them back as DuckDB holds them and
 // refuses the database where one is not as set, all but two:
@@ -48,8 +48,7 @@
 //
 // DuckDB makes the whole answer under Limits.Memory before a row is read:
 // memory_limit bounds the engine, and Limits.Rows and Limits.Bytes bound
-// the copy that reaches Go. A query that needs more memory has no place to
-// spill to, and ends in DuckDB's own out-of-memory error.
+// the copy that reaches Go.
 //
 // DuckDB keeps one database per file in a process, so a program holds one
 // Runner a file. A second Open of a file while a Runner on it lives fails,

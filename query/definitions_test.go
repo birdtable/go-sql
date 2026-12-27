@@ -20,11 +20,9 @@ import (
 // does, calls query where the text holds "query(", holds a DELETE where the
 // text does, and binds no text that is not UTF-8. A text alone is to come in the query without VALUES and a key.
 type engine struct {
-	defs []string
-	// settings are the names and values duckdb_settings() answers.
-	settings [][]driver.Value
-	queries  int
-	batches  [][]string
+	defs    []string
+	queries int
+	batches [][]string
 	// change is what becomes of a batch's rows, each a key and an answer.
 	change func(rows [][]driver.Value) [][]driver.Value
 	// hang is the batch, counted from 1, that is answered only by the
@@ -46,9 +44,6 @@ func (e *engine) QueryContext(ctx context.Context, q string, args []driver.Named
 			rows = append(rows, []driver.Value{def})
 		}
 		return &answer{cols: 1, rows: rows}, nil
-	}
-	if strings.Contains(q, "duckdb_settings()") {
-		return &answer{cols: 2, rows: e.settings}, nil
 	}
 	alone := len(args) == 1
 	if strings.Contains(q, "VALUES") == (len(args) <= 2) {
