@@ -54,6 +54,24 @@ func TestTheCiCallRunsEverythingOnTheFilesTestsRead(t *testing.T) {
 	}
 }
 
+// TestBothWorkflowsRunThePrepareScript holds the calls of birdtable/ci in test.yml and release-tier.yml
+// to .github/ci/prepare.sh as their prepare step.
+//
+// What it costs when this fails: the pinned tools are downloaded by the members that run them, side
+// by side, and a module proxy that fails for a moment turns one of them red.
+func TestBothWorkflowsRunThePrepareScript(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"test.yml", "release-tier.yml"} {
+		b, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), "\n      prepare: .github/ci/prepare.sh\n") {
+			t.Errorf("%s does not name .github/ci/prepare.sh as its prepare step", name)
+		}
+	}
+}
+
 // TestTheMacOSLegRunsTheDuckDBStep holds the DuckDB step on macOS to ci's macOS leg: the ci job's
 // leg-script runs .github/duckdb.sh on macos-latest, macos is always, task ci-databases, one of the
 // ci job's extra-checks, runs the same script on Linux, and the script tests both DuckDB test modules.

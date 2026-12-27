@@ -1,7 +1,6 @@
 # Task ci-checks's shell, kept out of Taskfile.yml, whose lint refuses it.
+# The job's prepare step, prepare.sh, has downloaded the modules by now; this builds from them.
 set -eo pipefail
-go mod download
-go -C tools/gate mod download
 for m in tools/*.mod; do
   go tool -modfile="$m" -n "$(basename "$m" .mod)" > /dev/null
 done

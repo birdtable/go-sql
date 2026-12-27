@@ -31,6 +31,7 @@ jobs:
       lint-modules: '["."]'
       # The checks, changelog and api among them, read history.
       fetch-depth: 0
+      prepare: .github/ci/prepare.sh
       select: module
       tree-wide: |
         api/**

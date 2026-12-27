@@ -316,6 +316,53 @@ func TestOpenRefusesAFileWhoseStoredDefinitionsCallARefusedFunction(t *testing.T
 	}
 }
 
+// What it costs when this fails: DuckDB has started to keep a macro's default
+// as an expression, which Open would have to check as it checks a definition.
+// The pinned DuckDB runs the default once, when the macro is made, and stores
+// its value, or refuses the macro. A default stands in no column of
+// duckdb_functions(), so it is read where DuckDB shows it: in its error for a
+// call that no form of the macro takes, from the file closed and opened again.
+func TestDuckDBStoresAMacrosDefaultAsItsValue(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ def, call, value string }{
+		{`json_serialize_sql('SELECT 1')`, "json_serialize_sql", "SELECT_NODE"},
+		{`upper('kept')`, "upper", "KEPT"},
+		// DuckDB's page on CREATE MACRO names this one as not run when the
+		// macro is made.
+		{`CURRENT_SCHEMA`, "current_schema", "main"},
+	} {
+		for form, body := range map[string]string{"SELECT m(1, 2)": `a`, "SELECT * FROM m(1, 2)": `TABLE SELECT a`} {
+			r := open(t, stored(t, `CREATE MACRO m(a := `+c.def+`) AS `+body), limits())
+			_, err := r.Run(t.Context(), form)
+			if err == nil {
+				t.Errorf("%s of a default %s: DuckDB takes two arguments for one", form, c.def)
+				continue
+			}
+			_, shown, ok := strings.Cut(err.Error(), "a := ")
+			if !ok {
+				t.Errorf("%s of a default %s: DuckDB's error shows no default: %v", form, c.def, err)
+				continue
+			}
+			t.Logf("%s of a default %s: DuckDB shows a := %s", form, c.def, shown)
+			if strings.Contains(strings.ToLower(shown), c.call) || !strings.Contains(shown, c.value) {
+				t.Errorf("%s: DuckDB stores the default %s as %s, want its value, which holds %s", form, c.def, shown, c.value)
+			}
+		}
+	}
+	db, err := sql.Open("duckdb", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, def := range []string{`random()`, `(SELECT 1)`} {
+		if _, err := db.ExecContext(t.Context(), `CREATE MACRO m(a := `+def+`) AS a`); err == nil || !strings.Contains(err.Error(), "Default value") {
+			t.Errorf("a macro of the default %s: %v, want DuckDB to refuse the default", def, err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // plainViews makes n views, v0 and on, each of its own number as x.
 func plainViews(n int) []string {
 	stmts := make([]string, n)
