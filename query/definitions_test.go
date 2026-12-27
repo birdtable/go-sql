@@ -18,7 +18,7 @@ import (
 // a file's definitions, answers the check's queries, and keeps the texts of
 // each. It parses a text that starts with SELECT and holds no CREATE, as DuckDB
 // does, calls query where the text holds "query(", holds a DELETE where the
-// text does, and binds no text that is not UTF-8. A text alone is to come in the query without VALUES and a key.
+// text does, finds no statement in one of ; alone, and binds no text that is not UTF-8. A text alone is to come in the query without VALUES and a key.
 type engine struct {
 	defs    []string
 	queries int
@@ -64,6 +64,9 @@ func (e *engine) QueryContext(ctx context.Context, q string, args []driver.Named
 		}
 		batch = append(batch, text)
 		out := `{"error":true}`
+		if strings.Trim(text, "; ") == "" {
+			out = `{"error":false,"statements":[]}`
+		}
 		if strings.HasPrefix(strings.TrimSpace(text), "SELECT ") && !strings.Contains(text, "CREATE") && !strings.Contains(text, "bad") {
 			out = parseOf(`{"type":"SELECT_NODE"}`)
 			if strings.Contains(text, "query(") {
@@ -220,6 +223,19 @@ func TestADefinitionIsRefusedWhateverIsBesideIt(t *testing.T) {
 	// A parse in one batch holds for its definition's texts in the next.
 	if err := check(t, &engine{defs: []string{"SELECT 1" + strings.Repeat(" as x", batchTexts)}}, time.Minute); err != nil {
 		t.Errorf("a definition that parses, over two batches: %v", err)
+	}
+}
+
+// What it costs when this fails: a definition that holds no statement is
+// counted as read, or a view of a table whose name ends in as does not open.
+func TestADefinitionThatHoldsNoStatementIsNotCountedAsRead(t *testing.T) {
+	t.Parallel()
+	err := check(t, &engine{defs: []string{view(3, "SELECT bad FROM atlas;")}}, time.Minute)
+	if !errors.Is(err, ErrNotOneSelect) || !strings.Contains(err.Error(), "does not parse") {
+		t.Errorf("a definition that holds no statement: %v, want ErrNotOneSelect that says it does not parse", err)
+	}
+	if err := check(t, &engine{defs: []string{view(3, "SELECT 1 FROM atlas;")}}, time.Minute); err != nil {
+		t.Errorf("a view of a table whose name ends in as: %v, want it taken", err)
 	}
 }
 

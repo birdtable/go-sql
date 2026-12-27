@@ -340,13 +340,14 @@ func (r *Runner) parse(ctx context.Context, batch []text) (outs []string, err er
 }
 
 // checkText is whether out, json_serialize_sql's answer to one text, is a
-// parse, and ErrNotOneSelect where the runner refuses what that parse holds.
+// parse that holds a statement, and ErrNotOneSelect where the runner refuses
+// what that parse holds.
 func checkText(out string) (parsed bool, err error) {
 	var p struct {
 		Error      *bool `json:"error"`
 		Statements []any `json:"statements"`
 	}
-	if json.Unmarshal([]byte(out), &p) != nil || p.Error == nil || *p.Error {
+	if json.Unmarshal([]byte(out), &p) != nil || p.Error == nil || *p.Error || len(p.Statements) == 0 {
 		return false, nil
 	}
 	for _, s := range p.Statements {
