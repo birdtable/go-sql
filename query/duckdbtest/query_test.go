@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	_ "github.com/duckdb/duckdb-go/v2"
+	"github.com/duckdb/duckdb-go/v2"
 
 	"github.com/birdtable/go-sql/query"
 )
@@ -118,11 +118,12 @@ func TestOpenLeavesEverySettingLockedDown(t *testing.T) {
 		"autoinstall_known_extensions": "false",
 		"allow_community_extensions":   "false",
 		"allow_unsigned_extensions":    "false",
+		"temp_directory":               "",
 		"threads":                      "1",
 		"lock_configuration":           "true",
 	} {
 		got := one(t, r, `SELECT value FROM duckdb_settings() WHERE name = ?`, name)
-		if s, _ := got.(string); strings.ToLower(s) != want {
+		if s, ok := got.(string); !ok || strings.ToLower(s) != want {
 			t.Errorf("%s is %v, want %s", name, got, want)
 		}
 	}
@@ -223,14 +224,45 @@ func TestRunRefusesAQueryPastTheTimeLimit(t *testing.T) {
 	lim.Timeout = time.Second
 	r := open(t, fixture(t), lim)
 	// One range, streamed into a count: it holds next to no memory, so it
-	// runs until it is stopped. A cross join would spill past memory_limit
-	// and be refused at the disabled LocalFileSystem first.
+	// runs until it is stopped. A cross join would pass memory_limit and end
+	// in DuckDB's out-of-memory error first.
 	_, err := r.Run(t.Context(), `SELECT count(*) FROM range(9223372036854775807)`)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("an endless query: %v, want context.DeadlineExceeded", err)
 	}
 	if got := one(t, r, `SELECT count(*) FROM t`); fmt.Sprint(got) != "5" {
 		t.Errorf("after the timeout t holds %v rows, want 5", got)
+	}
+}
+
+// What it costs when this fails: a query that needs more than Limits.Memory
+// writes the rest to a file, or fails with a permission error that says
+// nothing of memory.
+func TestAQueryPastTheMemoryLimitEndsInDuckDBsOutOfMemoryError(t *testing.T) {
+	t.Parallel()
+	path := fixture(t)
+	lim := limits()
+	lim.Memory = 16 << 20
+	r := open(t, path, lim)
+	for _, q := range []string{
+		`SELECT count(*) FROM (SELECT i FROM range(20000000) r(i) ORDER BY hash(i)) s`,
+		`SELECT count(*) FROM range(5000000) a(i) JOIN range(5000000) b(j) ON hash(i) = hash(j)`,
+	} {
+		_, err := r.Run(t.Context(), q)
+		var de *duckdb.Error
+		if !errors.As(err, &de) || de.Type != duckdb.ErrorTypeOutOfMemory {
+			t.Errorf("%s: %v, want DuckDB's out-of-memory error", q, err)
+		}
+	}
+	if got := one(t, r, `SELECT count(*) FROM t`); fmt.Sprint(got) != "5" {
+		t.Errorf("after them t holds %v rows, want 5", got)
+	}
+	in, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(in) != 1 {
+		t.Errorf("the database's folder holds %v, want the database alone", in)
 	}
 }
 

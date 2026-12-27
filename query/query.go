@@ -89,14 +89,40 @@ type Runner struct {
 const driverName = "duckdb"
 
 // openSettings are the settings DuckDB holds while it opens the file, before
-// any SET: read only, and no extension loaded, installed or unsigned, so the
-// file's own first bytes cannot bring one in.
+// any SET: read only, no extension loaded, installed or unsigned, so the
+// file's own first bytes cannot bring one in, and no folder to spill to.
 const openSettings = "access_mode=READ_ONLY&" + parseSettings
 
 // parseSettings are openSettings except read only, which DuckDB refuses for an
 // in-memory database: the settings of the database OneSelect parses in.
+//
+// temp_directory stands here and not in lockdown because DuckDB refuses it
+// once enable_external_access is off. It stands next to that one so that few
+// opens meet the two in the wrong order: see openDB.
 const parseSettings = "autoload_known_extensions=false&autoinstall_known_extensions=false" +
-	"&allow_unsigned_extensions=false&enable_external_access=false"
+	"&allow_unsigned_extensions=false&temp_directory=&enable_external_access=false"
+
+// openTries is the most times openDB asks for one database.
+const openTries = 32
+
+// openDB is open's database. duckdb-go makes a DSN's settings in no fixed
+// order, and DuckDB refuses temp_directory after enable_external_access is
+// off, so an open refused for temp_directory is made again. The driver makes
+// the settings before it opens anything, so such an open touched no file.
+func openDB(open func() (*sql.DB, error)) (*sql.DB, error) {
+	var err error
+	for range openTries {
+		var db *sql.DB
+		if db, err = open(); err == nil {
+			db.SetMaxOpenConns(1)
+			return db, nil
+		}
+		if !strings.Contains(err.Error(), "temp_directory=") {
+			break
+		}
+	}
+	return nil, err
+}
 
 // parseLimits are the limits of the database OneSelect parses in. Rows and
 // Bytes go unused: nothing of the query is run.
@@ -126,8 +152,10 @@ func lockdown() []setting {
 
 // Open opens the DuckDB database file at path read only, through the driver
 // the program has registered as "duckdb", and locks it down: no file,
-// network or extension is reached, and no setting changes after Open. A
-// path that does not exist is refused, and no file is made.
+// network or extension is reached, and no setting changes after Open. DuckDB
+// has no folder to spill to, so a query that needs more than Limits.Memory
+// fails with DuckDB's out-of-memory error. A path that does not exist is
+// refused, and no file is made.
 //
 // The path is refused with ErrName where it holds a byte the driver's DSN
 // or DuckDB reads as more than a name: '?', '#', '%', a quote, a backquote,
@@ -146,11 +174,10 @@ func Open(ctx context.Context, path string, limits Limits) (*Runner, error) {
 	if err := checkName(path); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open(driverName, path+"?"+openSettings)
+	db, err := openDB(func() (*sql.DB, error) { return sql.Open(driverName, path+"?"+openSettings) })
 	if err != nil {
 		return nil, fmt.Errorf("query: open %q: %w", path, err)
 	}
-	db.SetMaxOpenConns(1)
 	r := &Runner{db: db, limits: limits}
 	if err := r.lockDown(ctx); err != nil {
 		return nil, errors.Join(err, r.Close())
@@ -389,6 +416,7 @@ func (r *Runner) checkLockdown(ctx context.Context) error {
 	want := map[string]string{
 		"allow_unsigned_extensions": "false",
 		"lock_configuration":        "true",
+		"temp_directory":            "",
 		"threads":                   strconv.Itoa(r.limits.Threads),
 	}
 	if !r.inMemory {
@@ -411,7 +439,7 @@ func (r *Runner) checkLockdown(ctx context.Context) error {
 		if err := rows.Scan(&name, &value); err != nil {
 			return fmt.Errorf("query: read the settings: %w", err)
 		}
-		if _, ok := want[name]; ok {
+		if _, ok := want[name]; ok && value.Valid {
 			got[name] = strings.ToLower(value.String)
 		}
 	}
@@ -419,8 +447,12 @@ func (r *Runner) checkLockdown(ctx context.Context) error {
 		return fmt.Errorf("query: read the settings: %w", err)
 	}
 	for name, v := range want {
-		if got[name] != v {
-			return fmt.Errorf("%w: %s is %q, want %q", ErrLockdown, name, got[name], v)
+		value, ok := got[name]
+		if !ok {
+			return fmt.Errorf("%w: %s does not read back, want %q", ErrLockdown, name, v)
+		}
+		if value != v {
+			return fmt.Errorf("%w: %s is %q, want %q", ErrLockdown, name, value, v)
 		}
 	}
 	return nil
@@ -574,9 +606,9 @@ func sizeOfKnown(rv reflect.Value) (int64, bool) {
 // through the driver the program registers as "duckdb", and closes it
 // before it returns. It touches no file. The database takes [Open]'s
 // lockdown except read only, which DuckDB refuses for an in-memory database:
-// extension autoload, autoinstall and unsigned extensions off and
-// enable_external_access off as it opens, then the same settings as Open in
-// the same order, read back the same way. Its limits are 1 thread and 64
+// extension autoload, autoinstall and unsigned extensions off,
+// temp_directory empty and enable_external_access off as it opens, then the
+// same settings as Open in the same order, read back the same way. Its limits are 1 thread and 64
 // MiB of memory, and the call is refused with context.DeadlineExceeded past
 // 10 s, or sooner where ctx says so.
 //
@@ -584,11 +616,10 @@ func sizeOfKnown(rv reflect.Value) (int64, bool) {
 // body, an expression, pass "SELECT (" + body + ")": a body that closes the
 // parenthesis to add a statement is refused as more than one statement.
 func OneSelect(ctx context.Context, query string) error {
-	db, err := sql.Open(driverName, ":memory:?"+parseSettings)
+	db, err := openDB(func() (*sql.DB, error) { return sql.Open(driverName, ":memory:?"+parseSettings) })
 	if err != nil {
 		return fmt.Errorf("query: open a database to parse in: %w", err)
 	}
-	db.SetMaxOpenConns(1)
 	r := &Runner{db: db, limits: parseLimits(), inMemory: true}
 	ctx, cancel := context.WithTimeout(ctx, r.limits.Timeout)
 	defer cancel()
