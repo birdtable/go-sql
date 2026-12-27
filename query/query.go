@@ -630,8 +630,8 @@ func parsedOneSelect(out string) error {
 // or "" where it takes it: every query in it is of a kind that onlyReads
 // names, and it calls no function refused by name.
 func refusal(statement any) string {
-	s, _ := statement.(map[string]any)
-	if _, ok := s["node"]; !ok {
+	s, isObject := statement.(map[string]any)
+	if _, ok := s["node"]; !isObject || !ok {
 		return "holds a statement that is no query"
 	}
 	return refusedIn(s, false)
@@ -645,21 +645,24 @@ func refusal(statement any) string {
 // nothing else. What the query's own text spells, a name, an alias or a
 // constant, is only ever a value in a parse, never a key.
 func refusedIn(part any, isQuery bool) string {
-	object, _ := part.(map[string]any)
+	object, isObject := part.(map[string]any)
+	list, isList := part.([]any)
 	if _, ok := object["cte_map"]; ok || isQuery {
-		if kind, _ := object["type"].(string); !onlyReads(kind) {
+		if kind, ok := object["type"].(string); !ok || !onlyReads(kind) {
 			return fmt.Sprintf("holds a query of the kind %q, and the runner takes only kinds that read", kind)
 		}
 	}
 	if name, ok := object["function_name"].(string); ok && refused(strings.ToLower(name)) {
 		return "calls " + name + ", which the runner refuses by name"
 	}
+	if !isObject && !isList {
+		return ""
+	}
 	for key, child := range object {
 		if why := refusedIn(child, key == "node" || key == "query_node"); why != "" {
 			return why
 		}
 	}
-	list, _ := part.([]any)
 	for _, child := range list {
 		if why := refusedIn(child, false); why != "" {
 			return why
