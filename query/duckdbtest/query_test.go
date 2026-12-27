@@ -150,6 +150,7 @@ func TestEachRefusalChangesNothing(t *testing.T) {
 		{"a write", `INSERT INTO t VALUES (9, 'nine')`, ""},
 		{"a write", `UPDATE t SET n = 9`, ""},
 		{"a write in a SELECT", `SELECT nextval('s')`, ""},
+		{"a write in a SELECT", `SELECT setval('s', 7)`, ""},
 		{"a file read", `SELECT * FROM read_csv('` + csv + `')`, "LocalFileSystem has been disabled"},
 		{"a file write", `COPY t TO '` + out + `'`, ""},
 		// No httpfs is loaded or loadable, so DuckDB takes the URL for a
