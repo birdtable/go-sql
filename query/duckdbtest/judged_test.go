@@ -183,7 +183,7 @@ func judgedHarmless() []judged {
 			__internal_decompress_integral_smallint __internal_decompress_integral_ubigint
 			__internal_decompress_integral_uhugeint __internal_decompress_integral_uinteger
 			__internal_decompress_integral_usmallint __internal_decompress_string
-			__internal_int96_as_struct __internal_tablefilter_bloom_filter __internal_tablefilter_dynamic
+			__internal_tablefilter_bloom_filter __internal_tablefilter_dynamic
 			__internal_tablefilter_optional __internal_tablefilter_prefix_range
 			__internal_tablefilter_selectivity_optional alias can_cast_implicitly cast_to_type
 			constant_or_null create_sort_key equi_width_bins get_type greatest hash
