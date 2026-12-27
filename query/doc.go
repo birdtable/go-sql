@@ -19,10 +19,10 @@
 // query of a kind that does more than read (an INSERT, UPDATE, DELETE or
 // COPY in a WITH), a refusal by name of the functions that take SQL as text,
 // log or checkpoint, the time limit and the row and byte caps. The file is
-// as untrusted as a query: Open refuses one whose own views, macros or
-// generated columns hold such a query or call a refused function, and the
-// lockdown holds as the second line under both. The check reads what a DuckDB wrote; against a
-// file made by hand, the lockdown is the line.
+// as untrusted as a query: Open refuses one where the definition of a view, of
+// a macro (its body) or of a generated column holds such a query or calls a
+// refused function. The lockdown holds as the second line under both. The check
+// reads what a DuckDB wrote; against a file made by hand, the lockdown is the line.
 //
 // [OneSelect] makes the one-statement check and the two refusals alone, as
 // Run makes them, for a program that vets a query, a view's SELECT or a
