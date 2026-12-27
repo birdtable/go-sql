@@ -15,25 +15,28 @@
 // disabled_filesystems, which DuckDB reads back empty whatever it holds, and
 // memory_limit, whose SET fails Open if DuckDB refuses it and which the lock
 // holds after. The package adds only what DuckDB has no setting for: a
-// one-statement check, a refusal by name of the functions that take SQL as
-// text, log or checkpoint, the time limit and the row and byte caps. The file
-// is as untrusted as a query: Open refuses one whose own views, macros or
-// generated columns call a refused function, and the lockdown holds as the
-// second line under both. The check reads what a DuckDB wrote; against a
+// one-statement check, a refusal of a statement that holds, at any depth, a
+// query of a kind that does more than read (an INSERT, UPDATE, DELETE or
+// COPY in a WITH), a refusal by name of the functions that take SQL as text,
+// log or checkpoint, the time limit and the row and byte caps. The file is
+// as untrusted as a query: Open refuses one whose own views, macros or
+// generated columns hold such a query or call a refused function, and the
+// lockdown holds as the second line under both. The check reads what a DuckDB wrote; against a
 // file made by hand, the lockdown is the line.
 //
-// [OneSelect] makes the one-statement check and the refusal by name alone,
-// as Run makes them, for a program that vets a query, a view's SELECT or a
+// [OneSelect] makes the one-statement check and the two refusals alone, as
+// Run makes them, for a program that vets a query, a view's SELECT or a
 // scalar macro's body before it makes one. It parses in an in-memory
 // database of its own, locked down as Open locks a file but for read only.
+// A [Checker] keeps that database open to vet many.
 //
 // It promises, where duckdb-go builds (Linux, macOS and Windows on amd64,
 // Linux and macOS on arm64):
 //
-//   - Each of these is refused and changes nothing: a write, a file read, a
-//     network read, an extension load, a settings change after Open, a
-//     second statement, a query past Limits.Rows and one past
-//     Limits.Timeout.
+//   - Each of these is refused and changes nothing: a write, one
+//     inside a WITH included, a file read, a network read, an extension
+//     load, a settings change after Open, a second statement, a query past
+//     Limits.Rows and one past Limits.Timeout.
 //   - A path that could carry settings into the driver's DSN, or name what
 //     is not a local file, is refused with ErrName before anything opens.
 //   - The values of a query go in only as bound values: [Runner.Run] never

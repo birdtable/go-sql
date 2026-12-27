@@ -17,8 +17,8 @@ import (
 // An engine stands in for DuckDB on a Runner's connection: it holds defs as
 // a file's definitions, answers the check's queries, and keeps the texts of
 // each. It parses a text that starts with SELECT and holds no CREATE, as DuckDB
-// does, calls query where the text holds "query(", and binds no text that is
-// not UTF-8. A text alone is to come in the query without VALUES and a key.
+// does, calls query where the text holds "query(", holds a DELETE where the
+// text does, and binds no text that is not UTF-8. A text alone is to come in the query without VALUES and a key.
 type engine struct {
 	defs    []string
 	queries int
@@ -65,9 +65,12 @@ func (e *engine) QueryContext(ctx context.Context, q string, args []driver.Named
 		batch = append(batch, text)
 		out := `{"error":true}`
 		if strings.HasPrefix(strings.TrimSpace(text), "SELECT ") && !strings.Contains(text, "CREATE") && !strings.Contains(text, "bad") {
-			out = `{"error":false,"statements":[{}]}`
+			out = parseOf(`{"type":"SELECT_NODE"}`)
 			if strings.Contains(text, "query(") {
-				out = `{"error":false,"statements":[{"function_name":"query"}]}`
+				out = parseOf(`{"type":"SELECT_NODE","from_table":{"function":{"function_name":"query"}}}`)
+			}
+			if strings.Contains(text, "DELETE") {
+				out = parseOf(with(`{"type":"DELETE_QUERY_NODE"}`))
 			}
 		}
 		rows = append(rows, []driver.Value{pair[0].Value, out})
@@ -185,13 +188,13 @@ func TestEveryTextIsWalkedInBatchesUnderBothBounds(t *testing.T) {
 	}
 }
 
-// What it costs when this fails: a refused call, or a definition that does
-// not parse, is let through for its place in a batch or for its neighbours,
+// What it costs when this fails: a refused call, a write in a WITH, or a
+// definition that does not parse, is let through for its place in a batch or for its neighbours,
 // or the error names another definition than the first that is refused.
 func TestADefinitionIsRefusedWhateverIsBesideIt(t *testing.T) {
 	t.Parallel()
-	const calls, unparsed = "calls query, which", "does not parse"
-	call, bad, ok := view(3, "SELECT query(1)"), view(3, "bad"), view(3, "SELECT 1")
+	const calls, writes, unparsed = "calls query, which", `holds a query of the kind "DELETE_QUERY_NODE"`, "does not parse"
+	call, write, bad, ok := view(3, "SELECT query(1)"), view(3, "SELECT 1 DELETE"), view(3, "bad"), view(3, "SELECT 1")
 	for name, c := range map[string]struct {
 		defs []string
 		want string
@@ -202,6 +205,9 @@ func TestADefinitionIsRefusedWhateverIsBesideIt(t *testing.T) {
 		"after one that does not parse":    {[]string{bad, call}, unparsed},
 		"before one that does not parse":   {[]string{ok, call, bad}, calls},
 		"before one that is not UTF-8":     {[]string{ok, call, view(3, "\xff")}, calls},
+		"a write between two that parse":   {[]string{ok, write, ok}, writes},
+		"a write before a call":            {[]string{write, call}, writes},
+		"a write after a call":             {[]string{call, write}, calls},
 		"unparsed between two that parse":  {[]string{ok, bad, ok}, unparsed},
 		"unparsed, at a batch's end":       {[]string{ok, view(batchTexts-3, "bad"), ok}, unparsed},
 		"unparsed, over two batches":       {[]string{ok, view(batchTexts, "bad"), ok}, unparsed},

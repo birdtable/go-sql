@@ -24,7 +24,9 @@ var (
 	// ErrLimits is a Limits with a field of zero or less.
 	ErrLimits = errors.New("query: every limit must be more than zero")
 	// ErrNotOneSelect is a query that DuckDB does not parse as exactly one
-	// SELECT statement, or one that calls a function refused by name.
+	// SELECT statement, one that holds, at any depth, a query of a kind that
+	// does more than read (an INSERT, UPDATE, DELETE or COPY in a WITH), or
+	// one that calls a function refused by name.
 	ErrNotOneSelect = errors.New("query: the query is not exactly one SELECT")
 	// ErrTooManyRows is a query whose answer has more rows than Limits.Rows.
 	ErrTooManyRows = errors.New("query: the answer has more rows than the cap")
@@ -34,7 +36,7 @@ var (
 	// ErrLockdown is a database whose settings did not read back as the
 	// runner set them.
 	ErrLockdown = errors.New("query: the database's settings are not locked down")
-	// ErrClosed is a query handed to a Runner after its Close.
+	// ErrClosed is a query handed to a Runner or a Checker after its Close.
 	ErrClosed = errors.New("query: the runner is closed")
 )
 
@@ -77,7 +79,7 @@ type Runner struct {
 	limits Limits
 	mu     sync.Mutex
 	closed bool
-	// inMemory is a Runner OneSelect opened on an in-memory database, which
+	// inMemory is a Checker's Runner, on an in-memory database, which
 	// DuckDB holds read-write: checkLockdown reads back all but access_mode.
 	inMemory bool
 }
@@ -92,11 +94,11 @@ const driverName = "duckdb"
 const openSettings = "access_mode=READ_ONLY&" + parseSettings
 
 // parseSettings are openSettings except read only, which DuckDB refuses for an
-// in-memory database: the settings of the database OneSelect parses in.
+// in-memory database: the settings of the database a Checker parses in.
 const parseSettings = "autoload_known_extensions=false&autoinstall_known_extensions=false" +
 	"&allow_unsigned_extensions=false&enable_external_access=false"
 
-// parseLimits are the limits of the database OneSelect parses in. Rows and
+// parseLimits are the limits of the database a Checker parses in. Rows and
 // Bytes go unused: nothing of the query is run.
 func parseLimits() Limits {
 	return Limits{Rows: 1, Bytes: DefaultBytes, Timeout: 10 * time.Second, Memory: 64 << 20, Threads: 1}
@@ -160,12 +162,13 @@ func Open(ctx context.Context, path string, limits Limits) (*Runner, error) {
 }
 
 // checkDefinitions refuses, with ErrNotOneSelect, a file whose own views,
-// macros or generated columns call a function the runner refuses by name:
-// the file is as untrusted as a query, and a SELECT of a view runs the
-// view's query, as one of a generated column runs its expression. A view
-// is stored as its CREATE statement, so each text after an AS in it that
-// parses is walked, the view's query among them, and a definition none of
-// whose texts parses is refused. The check runs under Limits.Timeout.
+// macros or generated columns hold a query of a kind that does more than
+// read, or call a function the runner refuses by name: the file is as
+// untrusted as a query, and a SELECT of a view runs the view's query, as one
+// of a generated column runs its expression. A view is stored as its CREATE
+// statement, so each text after an AS in it that parses is walked, the
+// view's query among them, and a definition none of whose texts parses is
+// refused. The check runs under Limits.Timeout.
 func (r *Runner) checkDefinitions(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, r.limits.Timeout)
 	defer cancel()
@@ -337,7 +340,7 @@ func (r *Runner) parse(ctx context.Context, batch []text) (outs []string, err er
 }
 
 // checkText is whether out, json_serialize_sql's answer to one text, is a
-// parse, and ErrNotOneSelect where that parse calls a refused function.
+// parse, and ErrNotOneSelect where the runner refuses what that parse holds.
 func checkText(out string) (parsed bool, err error) {
 	var p struct {
 		Error      *bool `json:"error"`
@@ -346,8 +349,10 @@ func checkText(out string) (parsed bool, err error) {
 	if json.Unmarshal([]byte(out), &p) != nil || p.Error == nil || *p.Error {
 		return false, nil
 	}
-	if name, ok := refusedCall(p.Statements); ok {
-		return true, fmt.Errorf("%w: the file's view or macro calls %s, which the runner refuses by name", ErrNotOneSelect, name)
+	for _, s := range p.Statements {
+		if why := refusal(s); why != "" {
+			return true, fmt.Errorf("%w: the file's view or macro %s", ErrNotOneSelect, why)
+		}
 	}
 	return true, nil
 }
@@ -424,12 +429,14 @@ func (r *Runner) checkLockdown(ctx context.Context) error {
 // Run answers query, which must be exactly one SELECT, with args as its
 // bound values: nothing of args is ever written into the query's text. The
 // query is refused with ErrNotOneSelect before it runs when DuckDB does not
-// parse it as one SELECT or when it calls, at any depth, a function that
-// takes SQL as text (query, query_table, json_serialize_sql and the like),
-// writes to or switches the log, checkpoints, or reads the metrics of
-// running queries. It is refused with context.DeadlineExceeded when it runs
-// past Limits.Timeout, and with ErrTooManyRows or ErrTooManyBytes when its
-// answer passes Limits.Rows or Limits.Bytes.
+// parse it as one SELECT, when it holds, at any depth, a query of a kind that
+// does more than read, as an INSERT, UPDATE, DELETE or COPY in a WITH does,
+// or when it calls, at any depth, a function that takes SQL as text (query,
+// query_table, json_serialize_sql and the like), writes to or switches the
+// log, checkpoints, or reads the metrics of running queries. It is refused
+// with context.DeadlineExceeded when it runs past Limits.Timeout, and with
+// ErrTooManyRows or ErrTooManyBytes when its answer passes Limits.Rows or
+// Limits.Bytes.
 //
 // DuckDB makes the whole answer, under Limits.Memory, before Run reads a
 // row: memory_limit bounds the engine, and Rows and Bytes bound only the
@@ -558,37 +565,29 @@ func sizeOfKnown(rv reflect.Value) (int64, bool) {
 }
 
 // OneSelect answers nil where DuckDB parses query as exactly one SELECT that
-// calls no function refused by name, and otherwise the error [Runner.Run]
-// refuses it with, ErrNotOneSelect wrapped the same way. It is the check
-// Run makes before it runs a query, and runs nothing of query itself.
+// holds, at any depth, no query of a kind that does more than read and calls
+// no function refused by name, and otherwise the error [Runner.Run] refuses
+// it with, ErrNotOneSelect wrapped the same way. It is the check Run makes
+// before it runs a query, and runs nothing of query itself.
 //
-// The parse needs a DuckDB, so each call opens its own in-memory database
-// through the driver the program registers as "duckdb", and closes it
-// before it returns. It touches no file. The database takes [Open]'s
-// lockdown except read only, which DuckDB refuses for an in-memory database:
-// extension autoload, autoinstall and unsigned extensions off and
-// enable_external_access off as it opens, then the same settings as Open in
-// the same order, read back the same way. Its limits are 1 thread and 64
-// MiB of memory, and the call is refused with context.DeadlineExceeded past
-// 10 s, or sooner where ctx says so.
+// The parse needs a DuckDB, so each call opens a [Checker]'s in-memory
+// database, as [NewChecker] says, and closes it before it returns. A program
+// that vets many queries opens one Checker and asks it. The whole call is
+// refused with context.DeadlineExceeded past 10 s, or sooner where ctx says
+// so.
 //
 // To vet a view's definition, pass its SELECT. To vet a scalar macro's
 // body, an expression, pass "SELECT (" + body + ")": a body that closes the
 // parenthesis to add a statement is refused as more than one statement.
 func OneSelect(ctx context.Context, query string) error {
-	db, err := sql.Open(driverName, ":memory:?"+parseSettings)
-	if err != nil {
-		return fmt.Errorf("query: open a database to parse in: %w", err)
-	}
-	db.SetMaxOpenConns(1)
-	r := &Runner{db: db, limits: parseLimits(), inMemory: true}
-	ctx, cancel := context.WithTimeout(ctx, r.limits.Timeout)
+	ctx, cancel := context.WithTimeout(ctx, parseLimits().Timeout)
 	defer cancel()
-	if err := r.lockDown(ctx); err != nil {
-		return errors.Join(err, r.Close())
+	c, err := NewChecker(ctx)
+	if err != nil {
+		return err
 	}
-	err = r.oneSelect(ctx, query)
-	if errClose := r.Close(); errClose != nil {
+	err = c.OneSelect(ctx, query)
+	if errClose := c.Close(); errClose != nil {
 		return errors.Join(err, errClose)
 	}
 	return err
@@ -606,7 +605,7 @@ func (r *Runner) oneSelect(ctx context.Context, query string) error {
 }
 
 // parsedOneSelect reads json_serialize_sql's answer: one statement, no error
-// and no function refused by name anywhere in it, or ErrNotOneSelect.
+// and nothing in it that the runner refuses, or ErrNotOneSelect.
 func parsedOneSelect(out string) error {
 	var parsed struct {
 		Error      *bool `json:"error"`
@@ -621,33 +620,67 @@ func parsedOneSelect(out string) error {
 	if len(parsed.Statements) != 1 {
 		return fmt.Errorf("%w: it holds %d statements", ErrNotOneSelect, len(parsed.Statements))
 	}
-	if name, ok := refusedCall(parsed.Statements[0]); ok {
-		return fmt.Errorf("%w: it calls %s, which the runner refuses by name", ErrNotOneSelect, name)
+	if why := refusal(parsed.Statements[0]); why != "" {
+		return fmt.Errorf("%w: it %s", ErrNotOneSelect, why)
 	}
 	return nil
 }
 
-// refusedCall walks a parsed statement, every subquery, CTE and argument of
-// it, for a call of a function that refused names.
-func refusedCall(node any) (string, bool) {
-	switch node := node.(type) {
-	case map[string]any:
-		if name, ok := node["function_name"].(string); ok && refused(strings.ToLower(name)) {
-			return name, true
-		}
-		for _, child := range node {
-			if name, ok := refusedCall(child); ok {
-				return name, true
-			}
-		}
-	case []any:
-		for _, child := range node {
-			if name, ok := refusedCall(child); ok {
-				return name, true
-			}
+// refusal is why the runner refuses statement, one of json_serialize_sql's,
+// or "" where it takes it: every query in it is of a kind that onlyReads
+// names, and it calls no function refused by name.
+func refusal(statement any) string {
+	s, isObject := statement.(map[string]any)
+	if _, ok := s["node"]; !isObject || !ok {
+		return "holds a statement that is no query"
+	}
+	return refusedIn(s, false)
+}
+
+// refusedIn walks a part of a parse, every subquery, WITH and argument of
+// it, for a query of a kind that onlyReads does not name and a call of a
+// function that refused does. isQuery is that a query must stand here: under
+// the key node or query_node. An object with a cte_map is one too, wherever
+// it stands, since DuckDB writes that key for every kind of query and for
+// nothing else. What the query's own text spells, a name, an alias or a
+// constant, is only ever a value in a parse, never a key.
+func refusedIn(part any, isQuery bool) string {
+	object, isObject := part.(map[string]any)
+	list, isList := part.([]any)
+	if _, ok := object["cte_map"]; ok || isQuery {
+		if kind, ok := object["type"].(string); !ok || !onlyReads(kind) {
+			return fmt.Sprintf("holds a query of the kind %q, and the runner takes only kinds that read", kind)
 		}
 	}
-	return "", false
+	if name, ok := object["function_name"].(string); ok && refused(strings.ToLower(name)) {
+		return "calls " + name + ", which the runner refuses by name"
+	}
+	if !isObject && !isList {
+		return ""
+	}
+	for key, child := range object {
+		if why := refusedIn(child, key == "node" || key == "query_node"); why != "" {
+			return why
+		}
+	}
+	for _, child := range list {
+		if why := refusedIn(child, false); why != "" {
+			return why
+		}
+	}
+	return ""
+}
+
+// onlyReads is whether kind, the type DuckDB gives a query in a parse, is one
+// that reads and does nothing else: a SELECT (VALUES, FROM, PIVOT and
+// DESCRIBE among them), a UNION, EXCEPT or INTERSECT, and a recursive WITH.
+// Every other kind is refused, one that a later DuckDB adds included.
+func onlyReads(kind string) bool {
+	switch kind {
+	case "SELECT_NODE", "SET_OPERATION_NODE", "RECURSIVE_CTE_NODE":
+		return true
+	}
+	return false
 }
 
 // refused is whether a SELECT may not call the function name: one that

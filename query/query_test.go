@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"math/big"
+	"strings"
 	"testing"
 	"time"
 )
@@ -105,14 +106,107 @@ func TestSizeCountsEveryValueAnAnswerHolds(t *testing.T) {
 	}
 }
 
+// parseOf is json_serialize_sql's answer of one statement whose query is
+// node.
+func parseOf(node string) string {
+	return `{"error":false,"statements":[{"node":` + node + `,"named_param_map":[]}]}`
+}
+
+// with is a SELECT whose WITH holds node.
+func with(node string) string {
+	return `{"type":"SELECT_NODE","cte_map":{"map":[{"key":"d","value":{"query_node":` + node + `}}]}}`
+}
+
+// What it costs when this fails: a query, or a view or macro of a file, that
+// writes inside a WITH is taken for a SELECT, at some depth or for some verb,
+// or one a later DuckDB adds.
+func TestAParseThatHoldsAQueryThatDoesMoreThanReadIsRefused(t *testing.T) {
+	t.Parallel()
+	sub := func(node string) string { return `{"type":"SUBQUERY","subquery":{"node":` + node + `}}` }
+	places := map[string]func(node string) string{
+		"the statement's own query": func(node string) string { return node },
+		"in a WITH":                 with,
+		"in a WITH in a WITH":       func(node string) string { return with(with(node)) },
+		"in a FROM subquery": func(node string) string {
+			return `{"type":"SELECT_NODE","from_table":` + sub(with(node)) + `}`
+		},
+		"in an expression's subquery": func(node string) string {
+			return `{"type":"SELECT_NODE","select_list":[{"type":"FUNCTION","function_name":"abs","arguments":[{"expression":` + sub(with(node)) + `}]}]}`
+		},
+		"in a side of a UNION": func(node string) string {
+			return `{"type":"SET_OPERATION_NODE","children":[{"type":"SELECT_NODE"},` + with(node) + `]}`
+		},
+		"in a recursive WITH": func(node string) string {
+			return with(`{"type":"RECURSIVE_CTE_NODE","left":{"type":"SELECT_NODE"},"right":` + with(node) + `}`)
+		},
+	}
+	reads := []string{
+		`{"type":"SELECT_NODE","cte_map":{"map":[]}}`,
+		`{"type":"SET_OPERATION_NODE","cte_map":{"map":[]}}`,
+		`{"type":"RECURSIVE_CTE_NODE","cte_map":{"map":[]}}`,
+		// Text of the query that spells a kind or a key is only a value.
+		`{"type":"SELECT_NODE","select_list":[{"type":"VALUE_CONSTANT","alias":"query_node","literal":{"kind":"STRING","text":"DELETE_QUERY_NODE"}}]}`,
+		`{"type":"SELECT_NODE","from_table":{"type":"BASE_TABLE","alias":"cte_map","table_name":"INSERT_QUERY_NODE"}}`,
+	}
+	others := []string{
+		`{"type":"INSERT_QUERY_NODE","cte_map":{"map":[]}}`,
+		`{"type":"UPDATE_QUERY_NODE","cte_map":{"map":[]}}`,
+		`{"type":"DELETE_QUERY_NODE","cte_map":{"map":[]}}`,
+		`{"type":"COPY_QUERY_NODE","cte_map":{"map":[]}}`,
+		// DuckDB writes none of these today.
+		`{"type":"MERGE_QUERY_NODE","cte_map":{"map":[]}}`,
+		`{"type":"LATER_NODE"}`,
+		`{"type":"select_node"}`,
+		`{"type":7}`,
+		`{"cte_map":{"map":[]}}`,
+		`{}`,
+		`null`,
+		`"SELECT_NODE"`,
+		`[{"type":"SELECT_NODE"}]`,
+	}
+	for place, in := range places {
+		for _, node := range reads {
+			out := parseOf(in(node))
+			if err := parsedOneSelect(out); err != nil {
+				t.Errorf("%s, %s: parsedOneSelect = %v, want it taken", place, node, err)
+			}
+			if ok, err := checkText(out); !ok || err != nil {
+				t.Errorf("%s, %s: checkText = %t, %v, want it taken", place, node, ok, err)
+			}
+		}
+		for _, node := range others {
+			out := parseOf(in(node))
+			if err := parsedOneSelect(out); !errors.Is(err, ErrNotOneSelect) {
+				t.Errorf("%s, %s: parsedOneSelect = %v, want ErrNotOneSelect", place, node, err)
+			}
+			if _, err := checkText(out); !errors.Is(err, ErrNotOneSelect) {
+				t.Errorf("%s, %s: checkText = %v, want ErrNotOneSelect", place, node, err)
+			}
+		}
+	}
+	// A query is known by its cte_map too, under a key no other row has.
+	for _, out := range []string{
+		parseOf(`{"type":"SELECT_NODE","from_table":{"later":{"type":"DELETE_QUERY_NODE","cte_map":{"map":[]}}}}`),
+		`{"error":false,"statements":[{"named_param_map":[]}]}`,
+		`{"error":false,"statements":[null]}`,
+	} {
+		if err := parsedOneSelect(out); !errors.Is(err, ErrNotOneSelect) {
+			t.Errorf("parsedOneSelect(%s) = %v, want ErrNotOneSelect", out, err)
+		}
+		if _, err := checkText(out); !errors.Is(err, ErrNotOneSelect) {
+			t.Errorf("checkText(%s) = %v, want ErrNotOneSelect", out, err)
+		}
+	}
+}
+
 // What it costs when this fails: a SELECT runs SQL given as text, which the
 // one-SELECT check never parsed, or turns logging on, empties the log or
 // checkpoints, from wherever in the query it calls the function.
 func TestAParseThatCallsARefusedFunctionIsRefused(t *testing.T) {
 	t.Parallel()
 	for _, out := range []string{
-		`{"error":false,"statements":[{"node":{"select_list":[{"function_name":"lower","value":"checkpoint"}]}}]}`,
-		`{"error":false,"statements":[{"node":{"from_table":{"type":"TABLE_FUNCTION","function":{"function_name":"range"}}}}]}`,
+		parseOf(`{"type":"SELECT_NODE","select_list":[{"function_name":"lower","value":"checkpoint"}]}`),
+		parseOf(`{"type":"SELECT_NODE","from_table":{"type":"TABLE_FUNCTION","function":{"function_name":"range"}}}`),
 	} {
 		if err := parsedOneSelect(out); err != nil {
 			t.Errorf("parsedOneSelect(%s) = %v, want it taken", out, err)
@@ -126,11 +220,11 @@ func TestAParseThatCallsARefusedFunctionIsRefused(t *testing.T) {
 		"disable_checkpoint_on_shutdown", "duckdb_live_query_metrics", "CHECKPOINT", "Query",
 	} {
 		for _, out := range []string{
-			`{"error":false,"statements":[{"node":{"from_table":{"function":{"function_name":"` + name + `"}}}}]}`,
-			`{"error":false,"statements":[{"node":{"cte_map":{"map":[{"value":{"query":{"node":{"select_list":[{"children":[{"function_name":"` + name + `"}]}]}}}}]}}}]}`,
+			parseOf(`{"type":"SELECT_NODE","from_table":{"function":{"function_name":"` + name + `"}}}`),
+			parseOf(with(`{"type":"SELECT_NODE","select_list":[{"children":[{"function_name":"` + name + `"}]}]}`)),
 		} {
-			if err := parsedOneSelect(out); !errors.Is(err, ErrNotOneSelect) {
-				t.Errorf("parsedOneSelect(%s) = %v, want ErrNotOneSelect", out, err)
+			if err := parsedOneSelect(out); !errors.Is(err, ErrNotOneSelect) || !strings.Contains(err.Error(), "calls "+name) {
+				t.Errorf("parsedOneSelect(%s) = %v, want ErrNotOneSelect that names %s", out, err, name)
 			}
 		}
 	}
@@ -140,14 +234,15 @@ func TestAParseThatCallsARefusedFunctionIsRefused(t *testing.T) {
 // says nothing, is taken for one.
 func TestOnlyOneParsedStatementIsOneSelect(t *testing.T) {
 	t.Parallel()
-	if err := parsedOneSelect(`{"error":false,"statements":[{"node":{}}]}`); err != nil {
+	const node = `{"node":{"type":"SELECT_NODE"}}`
+	if err := parsedOneSelect(`{"error":false,"statements":[` + node + `]}`); err != nil {
 		t.Errorf("one statement: %v", err)
 	}
 	for _, out := range []string{
-		`{"error":false,"statements":[{"node":{}},{"node":{}}]}`,
+		`{"error":false,"statements":[` + node + `,` + node + `]}`,
 		`{"error":false,"statements":[]}`,
 		`{"error":true,"error_type":"not implemented","error_message":"Only SELECT statements can be serialized"}`,
-		`{"statements":[{"node":{}}]}`,
+		`{"statements":[` + node + `]}`,
 		`not json`,
 	} {
 		if err := parsedOneSelect(out); !errors.Is(err, ErrNotOneSelect) {
