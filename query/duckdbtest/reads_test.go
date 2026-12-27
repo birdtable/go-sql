@@ -90,7 +90,7 @@ func TestNoFileOpensWithAStoredWriteInsideAWITH(t *testing.T) {
 	t.Parallel()
 	for _, w := range writes("out.csv") {
 		for place, q := range placed(w.sql) {
-			for _, create := range []string{`CREATE VIEW v AS ` + q, `CREATE MACRO m() AS TABLE ` + q} {
+			for _, create := range []string{`CREATE VIEW v AS ` + q, `CREATE MACRO m() AS TABLE ` + q, `CREATE MACRO m() AS (` + q + `)`} {
 				path := fixture(t)
 				db, err := sql.Open("duckdb", path)
 				if err != nil {
