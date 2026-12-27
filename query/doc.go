@@ -28,6 +28,7 @@
 // Run makes them, for a program that vets a query, a view's SELECT or a
 // scalar macro's body before it makes one. It parses in an in-memory
 // database of its own, locked down as Open locks a file but for read only.
+// A [Checker] keeps that database open to vet many.
 //
 // It promises, where duckdb-go builds (Linux, macOS and Windows on amd64,
 // Linux and macOS on arm64):

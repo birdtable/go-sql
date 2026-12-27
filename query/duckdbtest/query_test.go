@@ -278,13 +278,9 @@ func TestOpenRefusesAFileOpenToWrite(t *testing.T) {
 	}
 }
 
-// What it costs when this fails: a caller that vets a query with OneSelect
-// is told it is one SELECT where Run would refuse it, or refused where Run
-// would take it, so what it vetted is not what Run checks.
-func TestOneSelectAgreesWithRunOnEveryGuardInput(t *testing.T) {
-	t.Parallel()
-	path := fixture(t)
-	r := open(t, path, limits())
+// guardInputs are queries of every kind the runner's guards judge, one or
+// more a guard, and of every form that only reads.
+func guardInputs() []string {
 	qs := []string{
 		`SELECT 42`,
 		`SELECT n, label FROM t WHERE n > ? ORDER BY n`,
@@ -322,7 +318,17 @@ func TestOneSelectAgreesWithRunOnEveryGuardInput(t *testing.T) {
 			qs = append(qs, q)
 		}
 	}
-	for _, q := range qs {
+	return qs
+}
+
+// What it costs when this fails: a caller that vets a query with OneSelect
+// is told it is one SELECT where Run would refuse it, or refused where Run
+// would take it, so what it vetted is not what Run checks.
+func TestOneSelectAgreesWithRunOnEveryGuardInput(t *testing.T) {
+	t.Parallel()
+	path := fixture(t)
+	r := open(t, path, limits())
+	for _, q := range guardInputs() {
 		_, errRun := r.Run(t.Context(), q, 1)
 		errOne := query.OneSelect(t.Context(), q)
 		refused := errors.Is(errRun, query.ErrNotOneSelect)

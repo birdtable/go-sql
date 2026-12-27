@@ -61,6 +61,10 @@ query	TestOpenRefusesALimitOfZeroOrLess	all	Open refuses with ErrLimits a Limits
 query	TestSizeCountsEveryValueAnAnswerHolds	all	Limits.Bytes counts 8 for every value, NULL and an empty text included, plus a text or blob by its length, a list, map or struct (a UNION) value by value and a big integer by its bytes.
 query	TestTheChecksQueriesDoNotGrowWithTheASes	all	The queries Open checks a file's definitions with do not grow with the ASes in them while the texts fit one batch.
 query	TestTheChecksTimeLimitHoldsInsideALaterBatch	all	Limits.Timeout covers the whole check of a file's definitions: past it, inside any batch, Open fails with context.DeadlineExceeded and sends no more.
+query/duckdbtest	TestACheckerAnswersManyGoroutines	all	Goroutines that share a Checker each get the answer for their own query.
+query/duckdbtest	TestACheckerJudgesEachQueryAsOneSelectDoes	all	One Checker answers for every guard input with the error OneSelect gives, in any order, and after each it takes the next SELECT and refuses the next two statements.
+query/duckdbtest	TestACheckersDeadlinesAreEachQuerysOwn	all	NewChecker past its context's deadline is refused with context.DeadlineExceeded, and a Checker answers on after the context it was opened under ends and after a query past its own deadline.
+query/duckdbtest	TestAClosedCheckerAnswersErrClosed	all	A query handed to a Checker after Close is refused with ErrClosed, and a second Close does nothing.
 query/duckdbtest	TestASecondOpenOfAFileFailsWhileTheFirstLives	all	A second Open of a file fails while a Runner on it lives, and the first answers on.
 query/duckdbtest	TestAWriteInsideAWITHIsRefusedAtAnyDepth	all	An INSERT, UPDATE, DELETE, TRUNCATE, COPY or MERGE in a WITH, at the top, in a subquery, in another WITH or in a side of a UNION, is refused by Run and by OneSelect with ErrNotOneSelect before anything runs, MERGE by DuckDB's own parser, and the database file is unchanged.
 query/duckdbtest	TestEachRefusalChangesNothing	all	A write, a file read or write, a network read, an extension load, a settings change, an attach and a second statement are each refused, and the database file is unchanged.
