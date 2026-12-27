@@ -290,6 +290,10 @@ func TestOpenRefusesAFileWhoseStoredDefinitionsCallARefusedFunction(t *testing.T
 	if got := one(t, r, `SELECT add1(x) + b FROM ok, g`); fmt.Sprint(got) != "4" {
 		t.Errorf("a file of a plain view, macro and generated column answers %v, want 4", got)
 	}
+	r = open(t, stored(t, `CREATE TABLE atlas (n INTEGER)`, `INSERT INTO atlas VALUES (5)`, `CREATE VIEW maps AS SELECT n FROM atlas`), limits())
+	if got := one(t, r, `SELECT n FROM maps`); fmt.Sprint(got) != "5" {
+		t.Errorf("a file of a plain view of a table whose name ends in as answers %v, want 5", got)
+	}
 	for _, letter := range letters() {
 		name := strings.Repeat(letter, 20)
 		r := open(t, stored(t, `CREATE VIEW "`+name+`" AS SELECT 1 AS x`), limits())
