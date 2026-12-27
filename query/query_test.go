@@ -199,9 +199,10 @@ func TestAParseThatHoldsAQueryThatDoesMoreThanReadIsRefused(t *testing.T) {
 	}
 }
 
-// What it costs when this fails: a SELECT runs SQL given as text, which the
-// one-SELECT check never parsed, or turns logging on, empties the log or
-// checkpoints, from wherever in the query it calls the function.
+// What it costs when this fails: a SELECT runs a function or SQL given as a
+// string, which the one-SELECT check never parsed, writes to a database, or
+// changes a setting or a registry, from wherever in the query it calls the
+// function.
 func TestAParseThatCallsARefusedFunctionIsRefused(t *testing.T) {
 	t.Parallel()
 	for _, out := range []string{
@@ -217,7 +218,12 @@ func TestAParseThatCallsARefusedFunctionIsRefused(t *testing.T) {
 		"json_serialize_plan", "duckdb_format_sql", "sql_tokenize", "sql_auto_complete",
 		"enable_logging", "disable_logging", "truncate_duckdb_logs", "write_log",
 		"checkpoint", "force_checkpoint", "enable_checkpoint_on_shutdown",
-		"disable_checkpoint_on_shutdown", "duckdb_live_query_metrics", "CHECKPOINT", "Query",
+		"disable_checkpoint_on_shutdown", "duckdb_live_query_metrics",
+		"create_external_resource", "destroy_external_resource", "register_external_resource",
+		"deregister_external_resource", "register_external_resource_type",
+		"duckdb_external_resources", "check_peg_parser", "dbgen", "dsdgen", "enable_profiling",
+		"disable_profiling", "add_grammar_extension", "remove_grammar_extension", "nextval", "setval",
+		"CHECKPOINT", "Query",
 	} {
 		for _, out := range []string{
 			parseOf(`{"type":"SELECT_NODE","from_table":{"function":{"function_name":"` + name + `"}}}`),
