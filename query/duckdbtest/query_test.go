@@ -316,6 +316,12 @@ func TestOneSelectAgreesWithRunOnEveryGuardInput(t *testing.T) {
 			`SELECT (SELECT count(*) FROM `+name+`('SELECT 1'))`,
 		)
 	}
+	qs = append(qs, reading()...)
+	for _, w := range writes("out.csv") {
+		for _, q := range placed(w.sql) {
+			qs = append(qs, q)
+		}
+	}
 	for _, q := range qs {
 		_, errRun := r.Run(t.Context(), q, 1)
 		errOne := query.OneSelect(t.Context(), q)
