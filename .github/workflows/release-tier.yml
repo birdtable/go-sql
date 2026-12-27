@@ -31,6 +31,8 @@ jobs:
       tag-sha: ${{ inputs.sha }}
       workflow-paths: '[".github/workflows/test.yml"]'
       os-proof: 'off'
+      # Downloads each pinned tool before release starts its members side by side.
+      prepare: .github/ci/prepare.sh
       modules: '[".", "tools/gate"]'
       build-targets: '["darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64", "windows/amd64", "windows/arm64"]'
       api: 'false'
