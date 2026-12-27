@@ -17,12 +17,14 @@
 // holds after. The package adds only what DuckDB has no setting for: a
 // one-statement check, a refusal of a statement that holds, at any depth, a
 // query of a kind that does more than read (an INSERT, UPDATE, DELETE or
-// COPY in a WITH), a refusal by name of the functions that take SQL as text,
-// log or checkpoint, the time limit and the row and byte caps. The file is
-// as untrusted as a query: Open refuses one where the definition of a view, of
-// a macro (its body) or of a generated column holds such a query or calls a
-// refused function. The lockdown holds as the second line under both. The check
-// reads what a DuckDB wrote; against a file made by hand, the lockdown is the line.
+// COPY in a WITH), a refusal by name of the functions that run a function or
+// SQL given as a string, take SQL as text, write to a database or make tables
+// in it, or change a setting or a registry, the time limit and the row and
+// byte caps. The file is as untrusted as a query: Open refuses one where the
+// definition of a view, of a macro (its body) or of a generated column holds
+// such a query or calls a refused function. The lockdown holds as the second
+// line under both. The check reads what a DuckDB wrote; against a file made by
+// hand, the lockdown is the line.
 //
 // [OneSelect] makes the one-statement check and the two refusals alone, as
 // Run makes them, for a program that vets a query, a view's SELECT or a
@@ -41,6 +43,10 @@
 //     is not a local file, is refused with ErrName before anything opens.
 //   - The values of a query go in only as bound values: [Runner.Run] never
 //     writes one into the query's text.
+//
+// The names it refuses are judged for the DuckDB this module requires, the
+// one query/duckdbtest/go.mod pins. A program that moves the driver ahead of
+// it has functions nobody here has judged.
 //
 // The network read is shown refused for the duckdb-go build the tests pin,
 // which has no httpfs: DuckDB takes the URL for a local path and the

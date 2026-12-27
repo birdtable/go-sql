@@ -432,12 +432,13 @@ func (r *Runner) checkLockdown(ctx context.Context) error {
 // query is refused with ErrNotOneSelect before it runs when DuckDB does not
 // parse it as one SELECT, when it holds, at any depth, a query of a kind that
 // does more than read, as an INSERT, UPDATE, DELETE or COPY in a WITH does,
-// or when it calls, at any depth, a function that takes SQL as text (query,
-// query_table, json_serialize_sql and the like), writes to or switches the
-// log, checkpoints, or reads the metrics of running queries. It is refused
-// with context.DeadlineExceeded when it runs past Limits.Timeout, and with
-// ErrTooManyRows or ErrTooManyBytes when its answer passes Limits.Rows or
-// Limits.Bytes.
+// or when it calls, at any depth, a function that runs a function or SQL
+// given as a string, takes SQL as text (query, json_serialize_sql), writes to
+// a database (nextval, checkpoint) or makes tables in it, changes a setting,
+// a registry or the log, or reads the metrics of running queries. It is
+// refused with context.DeadlineExceeded when it runs past Limits.Timeout, and
+// with ErrTooManyRows or ErrTooManyBytes when its answer passes Limits.Rows
+// or Limits.Bytes.
 //
 // DuckDB makes the whole answer, under Limits.Memory, before Run reads a
 // row: memory_limit bounds the engine, and Rows and Bytes bound only the
@@ -684,17 +685,26 @@ func onlyReads(kind string) bool {
 	return false
 }
 
-// refused is whether a SELECT may not call the function name: one that
-// takes SQL as text, so the one-SELECT check never parsed that SQL, or one
-// that writes to or turns on or off the log, checkpoints, or reads the
-// metrics of queries that run.
+// refused is whether a SELECT may not call the function name, by one measure:
+// it is refused if it runs a function or SQL given as a string, takes SQL as
+// text, writes to a database or makes tables in it, or changes a setting or a
+// registry, whether or not a setting of DuckDB's would stop it too. The log
+// counts as a setting and a checkpoint as a write. duckdb_live_query_metrics
+// is refused beside them: it reads the metrics of queries that run. A function
+// that reads files is not refused, since the lockdown keeps files out.
+// Nor is one that computes an aggregate named in its arguments, as
+// list_aggregate does.
 func refused(name string) bool {
 	switch name {
 	case "query", "query_table", "json_execute_serialized_sql", "json_serialize_sql",
 		"json_serialize_plan", "duckdb_format_sql", "sql_tokenize", "sql_auto_complete",
 		"enable_logging", "disable_logging", "truncate_duckdb_logs", "write_log",
 		"checkpoint", "force_checkpoint", "enable_checkpoint_on_shutdown",
-		"disable_checkpoint_on_shutdown", "duckdb_live_query_metrics":
+		"disable_checkpoint_on_shutdown", "duckdb_live_query_metrics",
+		"create_external_resource", "destroy_external_resource", "register_external_resource",
+		"deregister_external_resource", "register_external_resource_type",
+		"duckdb_external_resources", "check_peg_parser", "dbgen", "dsdgen", "enable_profiling",
+		"disable_profiling", "add_grammar_extension", "remove_grammar_extension", "nextval", "setval":
 		return true
 	}
 	return false

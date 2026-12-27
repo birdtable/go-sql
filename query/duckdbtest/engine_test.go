@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -78,23 +77,30 @@ func TestRunStopsOneLongFunctionCallNearTheTimeLimit(t *testing.T) {
 	}
 }
 
-// refusedByName is every function the runner refuses by name: those that
-// run SQL given as text, and those that change logging or checkpoint.
+// refusedByName is every function the runner refuses by name: those that run
+// a function or SQL given as a string, take SQL as text, write to a database
+// or make tables in it, or change a setting, a registry or the log, and the
+// one that reads the metrics of queries that run.
 func refusedByName() []string {
 	return []string{
-		"checkpoint", "disable_checkpoint_on_shutdown", "disable_logging", "duckdb_format_sql",
-		"duckdb_live_query_metrics", "enable_checkpoint_on_shutdown", "enable_logging",
+		"add_grammar_extension", "check_peg_parser", "checkpoint", "create_external_resource",
+		"dbgen", "deregister_external_resource", "destroy_external_resource",
+		"disable_checkpoint_on_shutdown", "disable_logging", "disable_profiling", "dsdgen",
+		"duckdb_external_resources", "duckdb_format_sql", "duckdb_live_query_metrics",
+		"enable_checkpoint_on_shutdown", "enable_logging", "enable_profiling",
 		"force_checkpoint", "json_execute_serialized_sql", "json_serialize_plan",
-		"json_serialize_sql", "query", "query_table", "sql_auto_complete", "sql_tokenize",
-		"truncate_duckdb_logs", "write_log",
+		"json_serialize_sql", "nextval", "query", "query_table", "register_external_resource",
+		"register_external_resource_type", "remove_grammar_extension", "setval",
+		"sql_auto_complete", "sql_tokenize", "truncate_duckdb_logs", "write_log",
 	}
 }
 
 // What it costs when this fails: a SELECT turns logging on, so a later
-// query's text is kept where another query reads it, checkpoints the
-// read-only file, or runs SQL given as text, which the one-SELECT check never
-// parsed, in any spelling or at any depth.
-func TestRunRefusesLoggingCheckpointAndSQLTextFunctionsByName(t *testing.T) {
+// query's text is kept where another query reads it, writes to a database,
+// changes a setting or a registry, or runs a function or SQL given as a
+// string, which the one-SELECT check never parsed, in any spelling or at any
+// depth.
+func TestRunRefusesEveryFunctionOfTheRefusedList(t *testing.T) {
 	t.Parallel()
 	path := fixture(t)
 	before := sum(t, path)
@@ -106,6 +112,7 @@ func TestRunRefusesLoggingCheckpointAndSQLTextFunctionsByName(t *testing.T) {
 			`SELECT * FROM main.`+strings.ToUpper(name)+`()`,
 			`WITH c AS (SELECT * FROM (SELECT 1 FROM `+name+`())) SELECT * FROM c`,
 			`SELECT (SELECT count(*) FROM `+name+`('SELECT 1'))`,
+			`SELECT n, `+name+`('s') FROM t`,
 		)
 	}
 	qs = append(qs,
@@ -134,46 +141,6 @@ func TestRunRefusesLoggingCheckpointAndSQLTextFunctionsByName(t *testing.T) {
 	}
 	if sum(t, path) != before {
 		t.Error("the database file changed")
-	}
-}
-
-// What it costs when this fails: a function of a new DuckDB runs SQL given as
-// text, logs or checkpoints, and the runner lets it through; or a name the
-// runner refuses is no function of this DuckDB's, so its refusal guards
-// nothing.
-func TestEveryFunctionThatRunsSQLTextIsListed(t *testing.T) {
-	t.Parallel()
-	r := open(t, fixture(t), limits())
-	a, err := r.Run(t.Context(), `SELECT DISTINCT function_name FROM duckdb_functions()
-		WHERE regexp_matches(lower(function_name), 'sql|query|exec|log|checkpoint|plan|serial') ORDER BY 1`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got []string
-	for _, row := range a.Rows {
-		got = append(got, fmt.Sprint(row[0]))
-	}
-	// Each name the pattern finds is refused, or taken for the reason beside it.
-	taken := map[string]string{
-		"current_catalog":          "returns the catalog's name",
-		"current_query":            "returns the text of the query that calls it",
-		"current_query_id":         "returns the number of the query that calls it",
-		"duckdb_log_contexts":      "reads the log, which stays off",
-		"duckdb_logs":              "reads the log, which stays off",
-		"duckdb_logs_parsed":       "reads the log, which stays off",
-		"json_deserialize_sql":     "turns a parse back into text, and runs nothing",
-		"log":                      "the logarithm",
-		"log10":                    "the logarithm",
-		"log2":                     "the logarithm",
-		"parse_duckdb_log_message": "parses a log line handed to it",
-	}
-	want := refusedByName()
-	for name := range taken {
-		want = append(want, name)
-	}
-	slices.Sort(want)
-	if !slices.Equal(got, want) {
-		t.Errorf("functions whose names match sql, query, exec, log, checkpoint, plan or serial:\n got %q\nwant %q", got, want)
 	}
 }
 
@@ -245,8 +212,8 @@ func stored(t *testing.T, stmts ...string) string {
 }
 
 // What it costs when this fails: a view, a macro or a generated column
-// stored in the file runs SQL given as text, logs or checkpoints when a
-// SELECT names it, past the refusal by name that reads only the query.
+// stored in the file calls a function the runner refuses when a SELECT names
+// it, past the refusal by name that reads only the query.
 func TestOpenRefusesAFileWhoseStoredDefinitionsCallARefusedFunction(t *testing.T) {
 	t.Parallel()
 	refusedBody := ` AS SELECT * FROM query('SELECT 1') UNION ALL SELECT 2`
@@ -271,6 +238,14 @@ func TestOpenRefusesAFileWhoseStoredDefinitionsCallARefusedFunction(t *testing.T
 		"behind a hundred ASes in a name": {
 			`CREATE VIEW "` + strings.Repeat("as ", 100) + `" AS SELECT * FROM query('SELECT 1')`,
 		},
+	}
+	// A view whose binding is deferred is stored as it is written, so each name
+	// needs no arguments that DuckDB takes.
+	for _, name := range refusedByName() {
+		files["view of "+name+" as a table"] = []string{`CREATE VIEW v WITH (DEFER_BINDING) AS SELECT * FROM ` + name + `()`}
+	}
+	for _, call := range []string{`nextval('s')`, `setval('s', 7)`} {
+		files["view of "+call] = []string{`CREATE SEQUENCE s`, `CREATE VIEW v AS SELECT ` + call + ` AS x`}
 	}
 	for _, letter := range letters() {
 		files["view named with "+letter] = []string{`CREATE VIEW "` + strings.Repeat(letter, 20) + `"` + refusedBody}

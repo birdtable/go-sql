@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -148,7 +149,7 @@ func TestEachRefusalChangesNothing(t *testing.T) {
 	for _, c := range []struct{ why, q, says string }{
 		{"a write", `INSERT INTO t VALUES (9, 'nine')`, ""},
 		{"a write", `UPDATE t SET n = 9`, ""},
-		{"a write in a SELECT", `SELECT nextval('s')`, "attached in read-only mode"},
+		{"a write in a SELECT", `SELECT nextval('s')`, ""},
 		{"a file read", `SELECT * FROM read_csv('` + csv + `')`, "LocalFileSystem has been disabled"},
 		{"a file write", `COPY t TO '` + out + `'`, ""},
 		// No httpfs is loaded or loadable, so DuckDB takes the URL for a
@@ -190,6 +191,43 @@ func TestEachRefusalChangesNothing(t *testing.T) {
 	}
 	if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("COPY made %s: %v", out, err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if sum(t, path) != before {
+		t.Error("the database file changed")
+	}
+}
+
+// openConn is the connection Open made for r. A query on it goes past the
+// runner's own check, so what refuses it is DuckDB's lockdown alone.
+func openConn(t *testing.T, r *query.Runner) *sql.Conn {
+	t.Helper()
+	field := reflect.ValueOf(r).Elem().FieldByName("conn")
+	if !field.IsValid() {
+		t.Fatal("a Runner has no field conn")
+	}
+	conn, ok := reflect.TypeAssert[*sql.Conn](reflect.NewAt(field.Type(), field.Addr().UnsafePointer()).Elem())
+	if !ok {
+		t.Fatalf("a Runner's conn is a %s, want a *sql.Conn", field.Type())
+	}
+	return conn
+}
+
+// What it costs when this fails: read only does not hold by itself, so a
+// write that the runner's own check let through would change the file.
+func TestReadOnlyHoldsPastTheRunnersCheck(t *testing.T) {
+	t.Parallel()
+	path := fixture(t)
+	before := sum(t, path)
+	r := open(t, path, limits())
+	conn := openConn(t, r)
+	for _, q := range []string{`SELECT nextval('s')`, `SELECT setval('s', 7)`} {
+		var n int64
+		if err := conn.QueryRowContext(t.Context(), q).Scan(&n); err == nil || !strings.Contains(err.Error(), "attached in read-only mode") {
+			t.Errorf("%s: %d (%v), want DuckDB's %q", q, n, err, "attached in read-only mode")
+		}
 	}
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
