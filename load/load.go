@@ -12,10 +12,17 @@
 // numbered by the database alone, so a line that names one is refused.
 //
 // A bad line fails the whole call: Lines answers a *jsonl.LineError whose
-// Line is the line's, 1-based, and whose Err is jsonl's sentinel, one of
-// this package's wrapped with the column's name, or the database's error
-// for that line's row. Nothing is inserted after it, and the caller rolls
-// the transaction back, so nothing of the call is kept.
+// Line is the line's, 1-based, and whose Err is jsonl's error, this
+// package's, a *[RowError], or the database's error for that line's row.
+// Nothing is inserted after it, and the caller rolls the transaction back, so
+// nothing of the call is kept.
+//
+// errors.As finds the RowError in the *jsonl.LineError, and its fields are
+// the column, the member and the line, so a program takes no text apart. A
+// line jsonl refuses holds none: the type to look for there is jsonl's own,
+// MemberError in the versions of go-files that have it. A row the database
+// refuses holds none either, as only the driver's error says which
+// constraint refused it.
 //
 // This package's own refusals, ErrUnknownColumn, ErrMissingColumn and
 // ErrColumnType, hold no value of the line, and each names its column. A
@@ -142,6 +149,34 @@ const most = 1 << 53
 // faster than 10, 500 or 1,000.
 const chunk = 100
 
+// RowError is this package's own refusal of a line, from Lines and Bulk
+// alike, and names what it was refused for. A name that is not known is
+// empty. Member is the file's own text and Column a name of the ddl.Table's,
+// each whole and unescaped, for whoever prints them to judge. No value of the
+// line is in any field.
+type RowError struct {
+	// Column is the column that has no value, for ErrMissingColumn, or that
+	// the value does not fit, for ErrColumnType. It is empty for
+	// ErrUnknownColumn.
+	Column string
+	// Member is the name of the member that names no column, for
+	// ErrUnknownColumn, or whose value does not fit, for ErrColumnType. It is
+	// empty for ErrMissingColumn.
+	Member string
+	// Line is the line, 1-based.
+	Line int
+	// Err wraps ErrUnknownColumn, ErrMissingColumn or ErrColumnType.
+	Err error
+}
+
+// Error is Err's text, which cuts the name of a member that names no column
+// to its first 64 characters. It leaves out the line, which the
+// *jsonl.LineError around it says.
+func (e *RowError) Error() string { return e.Err.Error() }
+
+// Unwrap is Err.
+func (e *RowError) Unwrap() error { return e.Err }
+
 // ChunkError is the database's refusal of the rows Bulk sent in one INSERT,
 // those of the lines First to Last, 1-based, which are one line where the
 // INSERT had one row. Err is the driver's error, which may quote the lines'
@@ -239,7 +274,7 @@ func (ins *inserter) lines(ctx context.Context, data []byte) (int, error) {
 		var cols []ddl.Column
 		var args []any
 		if err == nil {
-			if cols, args, err = ins.row(line); err != nil {
+			if cols, args, err = ins.row(r.Line(), line); err != nil {
 				err = &jsonl.LineError{Line: r.Line(), Err: err}
 			}
 		}
@@ -272,13 +307,13 @@ func (ins *inserter) close() error {
 // statement has DEFAULT there, and the driver is not given it.
 type byDefault struct{}
 
-// row is line as the columns it names, in the table's order, and the
-// argument of each. With fill it has the columns the line leaves out too, so
-// rows of different columns go in one statement: nil for a Nullable column,
-// which is the NULL it takes when left out, and byDefault for one with a
-// Default. An Identity column stays out, and in SQLite, which takes no
-// DEFAULT among values, so does one with a Default.
-func (ins *inserter) row(line map[string]jsontext.Value) ([]ddl.Column, []any, error) {
+// row is line, the n-th, as the columns it names, in the table's order, and
+// the argument of each, or a *RowError. With fill it has the columns the line
+// leaves out too, so rows of different columns go in one statement: nil for a
+// Nullable column, which is the NULL it takes when left out, and byDefault
+// for one with a Default. An Identity column stays out, and in SQLite, which
+// takes no DEFAULT among values, so does one with a Default.
+func (ins *inserter) row(n int, line map[string]jsontext.Value) ([]ddl.Column, []any, error) {
 	names := make([]string, 0, len(line))
 	for name := range line {
 		names = append(names, name)
@@ -286,7 +321,7 @@ func (ins *inserter) row(line map[string]jsontext.Value) ([]ddl.Column, []any, e
 	slices.Sort(names)
 	for _, name := range names {
 		if !slices.ContainsFunc(ins.t.Columns, func(c ddl.Column) bool { return c.Name == name }) {
-			return nil, nil, fmt.Errorf("member %.64q %w", name, ErrUnknownColumn)
+			return nil, nil, &RowError{Member: name, Line: n, Err: fmt.Errorf("member %.64q %w", name, ErrUnknownColumn)}
 		}
 	}
 	var cols []ddl.Column
@@ -295,7 +330,7 @@ func (ins *inserter) row(line map[string]jsontext.Value) ([]ddl.Column, []any, e
 		raw, ok := line[c.Name]
 		if !ok {
 			if !c.Nullable && c.Default == nil && !c.Identity {
-				return nil, nil, fmt.Errorf("column %s %w", c.Name, ErrMissingColumn)
+				return nil, nil, &RowError{Column: c.Name, Line: n, Err: fmt.Errorf("column %s %w", c.Name, ErrMissingColumn)}
 			}
 			switch {
 			case !ins.fill || c.Identity || c.Default != nil && ins.d == ddl.SQLite:
@@ -307,11 +342,12 @@ func (ins *inserter) row(line map[string]jsontext.Value) ([]ddl.Column, []any, e
 			continue
 		}
 		if c.Identity {
-			return nil, nil, fmt.Errorf("column %s is an Identity, which the database numbers: %w", c.Name, ErrColumnType)
+			err := fmt.Errorf("column %s is an Identity, which the database numbers: %w", c.Name, ErrColumnType)
+			return nil, nil, &RowError{Column: c.Name, Member: c.Name, Line: n, Err: err}
 		}
 		v, err := value(ins.d, c, raw)
 		if err != nil {
-			return nil, nil, fmt.Errorf("column %s: %w", c.Name, err)
+			return nil, nil, &RowError{Column: c.Name, Member: c.Name, Line: n, Err: fmt.Errorf("column %s: %w", c.Name, err)}
 		}
 		ins.named[c.Name] = true
 		cols = append(cols, c)

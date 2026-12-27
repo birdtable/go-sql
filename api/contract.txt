@@ -24,6 +24,7 @@ ddl	TestSQLiteRefusesWhatAColumnForbids	all	SQLite refuses a value of another ty
 ddl	TestSQLiteRunsTheStatementsAgainAndNumbersRows	all	The statements run again on a database that has them, and an identity is numbered by the database.
 ddl	TestSQLiteTakesEveryKeywordAsAName	all	A table, column or index may be named for any SQLite keyword.
 ddl	TestThePostgresViewRowsAreWhatRenderJSONWrites	all	The script run in PostgreSQL is the text RenderJSON and RenderViews write for it, the views made twice, with asserts that the table, column and view comments come back as declared.
+load	TestARefusedRowNamesItsColumnItsMemberAndItsLine	all	A line Lines or Bulk refuses itself holds a *RowError, inside its *jsonl.LineError: the member that names no column, the column left out, or both where a value does not fit or the column is an Identity, each name whole and unescaped, and the line; errors.Is answers its kind and no other, and the text cuts an unknown member at 64 characters.
 load	TestBulkGivesAColumnLeftOutWhatLinesDoes	all	A column of any type that a line leaves out is stored by Bulk as by Lines, its Default or NULL, and an explicit null in a column with a Default stays NULL.
 load	TestBulkKeepsToTheDialectsParameterLimit	all	Bulk sends fewer rows a statement where 100 would pass the dialect's parameter limit, SQLite's 32766 or PostgreSQL's 65535, and may fill that limit exactly.
 load	TestBulkMakesTheRowsLinesMakes	all	Bulk makes the rows Lines makes of the same data, Identity numbers among them, where two sets of columns take turns too.
@@ -41,6 +42,7 @@ load	TestLinesRefusesATableRenderRefusesAndADialectItDoesNotKnow	all	A table Ren
 load	TestLinesStoresEachKindAsSQLiteKeepsIt	all	Each type's JSON kind is stored as SQLite keeps it, null as NULL, a column left out takes its Default or NULL, a time and a length of time to the millisecond, and a json value as the bytes jsonl gives.
 load	TestLinesTakesALineThatNamesNoColumn	all	An empty input inserts nothing, and a line that names no column is a row of every Default.
 load	TestLinesWritesEachDialectsStatement	all	PostgreSQL is given numbered placeholders and DuckDB a cast where it has the type, each with the arguments its columns take.
+load	TestOnlyThisPackagesOwnRefusalIsARowError	all	A row the database refuses and a line jsonl refuses hold no *RowError, from Lines and Bulk alike.
 load/duckdbtest	TestBulkGivesAColumnLeftOutWhatLinesDoesInDuckDB	all	In DuckDB, which takes DEFAULT among the values of several rows, a column a line leaves out is stored by Bulk as by Lines.
 load/duckdbtest	TestBulkMakesTheRowsLinesMakesInDuckDB	all	In DuckDB, Bulk makes the rows Lines makes of the same data, of each type and of nulls among values.
 load/duckdbtest	TestBulkNamesTheRowsDuckDBRefusesAndLinesTheLine	all	In DuckDB, rows refused fail Bulk as a *ChunkError through which errors.As reaches the *duckdb.Error and its type, and after a rollback Lines names the line.
