@@ -161,7 +161,7 @@ func reading() []string {
 		`SELECT * FROM t JOIN LATERAL (SELECT t.n) s ON true`,
 		`SELECT a.n FROM t a ASOF JOIN t b ON a.n >= b.n`,
 		`SELECT a.n FROM t a POSITIONAL JOIN t b`,
-		`SELECT list_transform([1], lambda x: x + (SELECT 1))`,
+		`SELECT list_transform((SELECT [1]), lambda x: x + 1)`,
 		`SELECT CASE WHEN n > 1 THEN (SELECT 1) ELSE (SELECT 2) END FROM t TABLESAMPLE 10%`,
 		// Names, aliases, fields and constants that spell a writing kind or
 		// a key of the parse.
