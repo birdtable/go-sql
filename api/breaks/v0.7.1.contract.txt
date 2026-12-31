@@ -1,0 +1,4 @@
+query	TestOpenRefusesALimitOfZeroOrLess	all	Open refuses with ErrLimits a Limits with any field but Bytes of zero or less, or a Bytes below zero, before anything opens.
+# The row above is reworded, not taken back: the same test keeps every case and gains an OpenTimeout below zero, and an OpenTimeout of zero is taken.
+query	TestTheChecksTimeLimitHoldsInsideALaterBatch	all	Limits.Timeout covers the whole check of a file's definitions: past it, inside any batch, Open fails with context.DeadlineExceeded and sends no more.
+# The row above is reworded, not taken back: the same test holds it, and Timeout covers the check where OpenTimeout is zero.

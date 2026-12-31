@@ -21,7 +21,8 @@ var (
 	// carry settings of its own into the driver's DSN or name a database
 	// that is not a local file.
 	ErrName = errors.New("query: the database path is not a plain file name")
-	// ErrLimits is a Limits with a field of zero or less.
+	// ErrLimits is a Limits with a field of zero or less, where Bytes and
+	// OpenTimeout may be zero.
 	ErrLimits = errors.New("query: every limit must be more than zero")
 	// ErrNotOneSelect is a query that DuckDB does not parse as exactly one
 	// SELECT statement, one that holds, at any depth, a query of a kind that
@@ -43,8 +44,8 @@ var (
 // DefaultBytes is Limits.Bytes where it is zero: 64 MiB.
 const DefaultBytes = 64 << 20
 
-// Limits bound what one query may take. Each field but Bytes must be more
-// than zero.
+// Limits bound what one query may take, and, with OpenTimeout, what Open may.
+// Each field but Bytes and OpenTimeout must be more than zero.
 type Limits struct {
 	// Rows is the most rows an answer holds. A query with more is refused.
 	Rows int
@@ -55,8 +56,15 @@ type Limits struct {
 	// query with more is refused at the row that passes it. Zero is
 	// DefaultBytes, and less than zero is refused.
 	Bytes int64
-	// Timeout is the longest a query runs, its rows read included.
+	// Timeout is the longest a query runs, its rows read included. With
+	// OpenTimeout zero it also bounds Open's check of the file's definitions.
 	Timeout time.Duration
+	// OpenTimeout is the longest the whole of Open takes, in place of Timeout:
+	// the driver's open, the lockdown and the check of the file's
+	// definitions, together. Zero is no time of its own: the check runs under
+	// Timeout, and the rest under Open's context alone. Less than zero is
+	// refused. Open says what this time can't cut short.
+	OpenTimeout time.Duration
 	// Memory is DuckDB's memory_limit, in bytes.
 	Memory int64
 	// Threads is DuckDB's threads.
@@ -136,8 +144,17 @@ func lockdown() []setting {
 // load an extension for when it opens the database. A path that starts with
 // two separators, of either slash, is refused too: on Windows it names a
 // network share or a device.
+//
+// Open ends when ctx does, and with Limits.OpenTimeout set it is refused with
+// context.DeadlineExceeded past that time, and gives no Runner. Neither cuts a
+// driver call short that does not look at its context. duckdb-go opens the
+// file in such a call: its OpenConnector, which sql.Open calls, takes no
+// context, and its Connect does not look at the one it is given while it
+// connects. An Open held there returns only when the driver does. With
+// OpenTimeout set it then looks at the time, and is an error where the time
+// ran out, the database closed.
 func Open(ctx context.Context, path string, limits Limits) (*Runner, error) {
-	if limits.Rows <= 0 || limits.Timeout <= 0 || limits.Memory <= 0 || limits.Threads <= 0 || limits.Bytes < 0 {
+	if limits.Rows <= 0 || limits.Timeout <= 0 || limits.Memory <= 0 || limits.Threads <= 0 || limits.Bytes < 0 || limits.OpenTimeout < 0 {
 		return nil, ErrLimits
 	}
 	if limits.Bytes == 0 {
@@ -146,19 +163,41 @@ func Open(ctx context.Context, path string, limits Limits) (*Runner, error) {
 	if err := checkName(path); err != nil {
 		return nil, err
 	}
+	// The opening's time starts before sql.Open, where the driver opens the file.
+	if limits.OpenTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, limits.OpenTimeout)
+		defer cancel()
+	}
 	db, err := sql.Open(driverName, path+"?"+openSettings)
 	if err != nil {
 		return nil, fmt.Errorf("query: open %q: %w", path, err)
 	}
 	db.SetMaxOpenConns(1)
 	r := &Runner{db: db, limits: limits}
-	if err := r.lockDown(ctx); err != nil {
-		return nil, errors.Join(err, r.Close())
-	}
-	if err := r.checkDefinitions(ctx); err != nil {
+	if err := r.opening(ctx, r.lockDown, r.checkDefinitions); err != nil {
 		return nil, errors.Join(err, r.Close())
 	}
 	return r, nil
+}
+
+// opening runs the steps of an Open under ctx. With OpenTimeout set, a step
+// that fails once ctx is over gives ctx's error too, and steps that all passed
+// are still an error once ctx is over, since a driver call need not look at it.
+func (r *Runner) opening(ctx context.Context, steps ...func(context.Context) error) error {
+	timed := r.limits.OpenTimeout > 0
+	for _, step := range steps {
+		if err := step(ctx); err != nil {
+			if timed && ctx.Err() != nil && !errors.Is(err, ctx.Err()) {
+				return errors.Join(err, ctx.Err())
+			}
+			return err
+		}
+	}
+	if timed && ctx.Err() != nil {
+		return fmt.Errorf("query: open: %w", ctx.Err())
+	}
+	return nil
 }
 
 // checkDefinitions refuses, with ErrNotOneSelect, a file whose own views,
@@ -168,10 +207,14 @@ func Open(ctx context.Context, path string, limits Limits) (*Runner, error) {
 // of a generated column runs its expression. A view is stored as its CREATE
 // statement, so each text after an AS in it that parses is walked, the
 // view's query among them, and a definition none of whose texts parses is
-// refused. The check runs under Limits.Timeout.
+// refused. The check runs under Limits.Timeout, or, with Limits.OpenTimeout
+// set, under what ctx has left of that.
 func (r *Runner) checkDefinitions(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, r.limits.Timeout)
-	defer cancel()
+	if r.limits.OpenTimeout == 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, r.limits.Timeout)
+		defer cancel()
+	}
 	defs, err := r.definitions(ctx)
 	if err != nil {
 		return fmt.Errorf("query: read the file's views and macros: %w", err)
