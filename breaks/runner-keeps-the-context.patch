@@ -1,0 +1,30 @@
+diff --git a/query/query.go b/query/query.go
+index 718349f..fa3ded7 100644
+--- a/query/query.go
++++ b/query/query.go
+@@ -90,6 +90,7 @@ type Runner struct {
+ 	// inMemory is a Checker's Runner, on an in-memory database, which
+ 	// DuckDB holds read-write: checkLockdown reads back all but access_mode.
+ 	inMemory bool
++	opened   context.Context
+ }
+ 
+ // driverName is the database/sql name the program registers DuckDB's driver
+@@ -174,7 +175,7 @@ func Open(ctx context.Context, path string, limits Limits) (*Runner, error) {
+ 		return nil, fmt.Errorf("query: open %q: %w", path, err)
+ 	}
+ 	db.SetMaxOpenConns(1)
+-	r := &Runner{db: db, limits: limits}
++	r := &Runner{db: db, limits: limits, opened: ctx}
+ 	if err := r.opening(ctx, r.lockDown, r.checkDefinitions); err != nil {
+ 		return nil, errors.Join(err, r.Close())
+ 	}
+@@ -493,7 +494,7 @@ func (r *Runner) Run(ctx context.Context, query string, args ...any) (Answer, er
+ 	if r.closed {
+ 		return Answer{}, ErrClosed
+ 	}
+-	ctx, cancel := context.WithTimeout(ctx, r.limits.Timeout)
++	ctx, cancel := context.WithTimeout(r.opened, r.limits.Timeout)
+ 	defer cancel()
+ 	if err := r.oneSelect(ctx, query); err != nil {
+ 		return Answer{}, err

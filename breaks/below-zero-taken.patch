@@ -1,0 +1,13 @@
+diff --git a/query/query.go b/query/query.go
+index 718349f..7e8406c 100644
+--- a/query/query.go
++++ b/query/query.go
+@@ -154,7 +154,7 @@ func lockdown() []setting {
+ // OpenTimeout set it then looks at the time, and is an error where the time
+ // ran out, the database closed.
+ func Open(ctx context.Context, path string, limits Limits) (*Runner, error) {
+-	if limits.Rows <= 0 || limits.Timeout <= 0 || limits.Memory <= 0 || limits.Threads <= 0 || limits.Bytes < 0 || limits.OpenTimeout < 0 {
++	if limits.Rows <= 0 || limits.Timeout <= 0 || limits.Memory <= 0 || limits.Threads <= 0 || limits.Bytes < 0 {
+ 		return nil, ErrLimits
+ 	}
+ 	if limits.Bytes == 0 {

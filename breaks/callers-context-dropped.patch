@@ -1,0 +1,13 @@
+diff --git a/query/query.go b/query/query.go
+index 718349f..776699c 100644
+--- a/query/query.go
++++ b/query/query.go
+@@ -166,7 +166,7 @@ func Open(ctx context.Context, path string, limits Limits) (*Runner, error) {
+ 	// The opening's time starts before sql.Open, where the driver opens the file.
+ 	if limits.OpenTimeout > 0 {
+ 		var cancel context.CancelFunc
+-		ctx, cancel = context.WithTimeout(ctx, limits.OpenTimeout)
++		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), limits.OpenTimeout)
+ 		defer cancel()
+ 	}
+ 	db, err := sql.Open(driverName, path+"?"+openSettings)

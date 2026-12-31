@@ -1,0 +1,13 @@
+diff --git a/query/query.go b/query/query.go
+index 718349f..eeedd0f 100644
+--- a/query/query.go
++++ b/query/query.go
+@@ -194,7 +194,7 @@ func (r *Runner) opening(ctx context.Context, steps ...func(context.Context) err
+ 			return err
+ 		}
+ 	}
+-	if timed && ctx.Err() != nil {
++	if false && timed && ctx.Err() != nil {
+ 		return fmt.Errorf("query: open: %w", ctx.Err())
+ 	}
+ 	return nil

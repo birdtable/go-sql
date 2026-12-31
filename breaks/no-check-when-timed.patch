@@ -1,0 +1,14 @@
+diff --git a/query/query.go b/query/query.go
+index 718349f..bcdb66b 100644
+--- a/query/query.go
++++ b/query/query.go
+@@ -210,6 +210,9 @@ func (r *Runner) opening(ctx context.Context, steps ...func(context.Context) err
+ // refused. The check runs under Limits.Timeout, or, with Limits.OpenTimeout
+ // set, under what ctx has left of that.
+ func (r *Runner) checkDefinitions(ctx context.Context) error {
++	if r.limits.OpenTimeout > 0 {
++		return nil
++	}
+ 	if r.limits.OpenTimeout == 0 {
+ 		var cancel context.CancelFunc
+ 		ctx, cancel = context.WithTimeout(ctx, r.limits.Timeout)

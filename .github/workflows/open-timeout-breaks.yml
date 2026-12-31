@@ -1,0 +1,38 @@
+# Runs each new test alone over a break of what it holds, which is to go red. Never to land.
+name: open-timeout-breaks
+on:
+  push:
+    branches: [open-timeout-breaks]
+permissions:
+  contents: read
+jobs:
+  broken:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {break: no-last-look, dir: ., pkg: ./query, test: TestAnOpeningThatOutlivesItsTimeIsAnError}
+          - {break: no-bound, dir: ., pkg: ./query, test: TestOpenPastOpenTimeoutGivesNoRunner}
+          - {break: below-zero-taken, dir: ., pkg: ./query, test: TestOpenRefusesALimitOfZeroOrLess}
+          - {break: check-under-timeout, dir: query/duckdbtest, pkg: ., test: TestOpenTimeoutIsTheOpeningsTimeAndTimeoutTheQuerys}
+          - {break: callers-context-dropped, dir: query/duckdbtest, pkg: ., test: TestTheCallersContextEndsAnOpeningSooner}
+          - {break: runner-keeps-the-context, dir: query/duckdbtest, pkg: ., test: TestARunnerAnswersAfterItsOpeningsContextIsCancelled}
+          - {break: no-check-when-timed, dir: query/duckdbtest, pkg: ., test: TestOpenTimeoutChangesNoRefusalOfAFile}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: query/duckdbtest/go.mod
+          cache: false
+      - run: git apply "breaks/$BREAK.patch"
+        env:
+          BREAK: ${{ matrix.break }}
+      - run: go -C "$DIR" test -count=1 -v -timeout 1m -run "^$TEST$" "$PKG"
+        env:
+          DIR: ${{ matrix.dir }}
+          PKG: ${{ matrix.pkg }}
+          TEST: ${{ matrix.test }}
