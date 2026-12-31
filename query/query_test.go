@@ -2,6 +2,7 @@ package query
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"math/big"
 	"strings"
@@ -60,11 +61,36 @@ func TestOpenRefusesALimitOfZeroOrLess(t *testing.T) {
 		"memory":  func(l *Limits) { l.Memory = 0 },
 		"threads": func(l *Limits) { l.Threads = -1 },
 		"bytes":   func(l *Limits) { l.Bytes = -1 },
+
+		"open timeout": func(l *Limits) { l.OpenTimeout = -1 },
 	} {
 		l := ok
 		change(&l)
 		if _, err := Open(t.Context(), "a.db", l); !errors.Is(err, ErrLimits) {
 			t.Errorf("%s: Open = %v, want ErrLimits", name, err)
+		}
+	}
+}
+
+// What it costs when this fails: an opening that ran out of its time inside a
+// driver call that does not look at its context gives a Runner all the same.
+func TestAnOpeningThatOutlivesItsTimeIsAnError(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		openTimeout time.Duration
+		want        error
+	}{
+		{time.Hour, context.Canceled},
+		{0, nil},
+	} {
+		ctx, cancel := context.WithCancel(t.Context())
+		r := &Runner{limits: Limits{OpenTimeout: c.openTimeout}}
+		err := r.opening(ctx, func(context.Context) error {
+			cancel()
+			return nil
+		})
+		if !errors.Is(err, c.want) {
+			t.Errorf("OpenTimeout %v: opening = %v, want %v", c.openTimeout, err, c.want)
 		}
 	}
 }

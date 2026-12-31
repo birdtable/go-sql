@@ -416,3 +416,90 @@ func TestOneSelectStopsAtTheCallersDeadline(t *testing.T) {
 		t.Errorf("OneSelect past its deadline: %v, want context.DeadlineExceeded", err)
 	}
 }
+
+// What it costs when this fails: a short time for queries fails the open of a
+// file that takes longer, or the opening's time is not the one that holds.
+func TestOpenTimeoutIsTheOpeningsTimeAndTimeoutTheQuerys(t *testing.T) {
+	t.Parallel()
+	path := fixture(t)
+
+	lim := limits()
+	lim.Timeout, lim.OpenTimeout = time.Nanosecond, time.Hour
+	if _, err := open(t, path, lim).Run(t.Context(), `SELECT 1`); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Run under a Timeout of 1ns: %v, want context.DeadlineExceeded", err)
+	}
+
+	for name, lim := range map[string]query.Limits{
+		"OpenTimeout 1ns": {Rows: 1, Timeout: time.Hour, OpenTimeout: time.Nanosecond, Memory: 256 << 20, Threads: 1},
+		// As before OpenTimeout: the check of the definitions is under Timeout.
+		"no OpenTimeout, Timeout 1ns": {Rows: 1, Timeout: time.Nanosecond, Memory: 256 << 20, Threads: 1},
+	} {
+		r, err := query.Open(t.Context(), path, lim)
+		if r != nil || !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%s: Open = %v, %v, want no Runner and context.DeadlineExceeded", name, r, err)
+		}
+	}
+}
+
+// What it costs when this fails: a caller cannot end an opening before its
+// OpenTimeout does.
+func TestTheCallersContextEndsAnOpeningSooner(t *testing.T) {
+	t.Parallel()
+	lim := limits()
+	lim.OpenTimeout = time.Hour
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	r, err := query.Open(ctx, fixture(t), lim)
+	if r != nil || !errors.Is(err, context.Canceled) {
+		t.Errorf("Open = %v, %v, want no Runner and context.Canceled", r, err)
+	}
+}
+
+// What it costs when this fails: the Runner holds on to the opening's context,
+// which is cancelled when Open returns, and answers nothing.
+func TestARunnerAnswersAfterItsOpeningsContextIsCancelled(t *testing.T) {
+	t.Parallel()
+	lim := limits()
+	lim.OpenTimeout = time.Hour
+	ctx, cancel := context.WithCancel(t.Context())
+	r, err := query.Open(ctx, fixture(t), lim)
+	cancel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := r.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if got := fmt.Sprint(one(t, r, `SELECT count(*) FROM t`)); got != "5" {
+		t.Errorf("count = %s, want 5", got)
+	}
+}
+
+// What it costs when this fails: a file Open refuses is opened when the
+// opening has a time of its own.
+func TestOpenTimeoutChangesNoRefusalOfAFile(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "view.db")
+	db, err := sql.Open("duckdb", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{`CREATE VIEW v AS SELECT * FROM query('SELECT 1')`, `CHECKPOINT`} {
+		if _, err := db.ExecContext(t.Context(), s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, openTimeout := range []time.Duration{0, time.Hour} {
+		lim := limits()
+		lim.OpenTimeout = openTimeout
+		r, err := query.Open(t.Context(), path, lim)
+		if r != nil || !errors.Is(err, query.ErrNotOneSelect) {
+			t.Errorf("OpenTimeout %v: Open = %v, %v, want no Runner and ErrNotOneSelect", openTimeout, r, err)
+		}
+	}
+}
