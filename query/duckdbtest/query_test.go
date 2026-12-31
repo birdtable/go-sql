@@ -425,19 +425,10 @@ func TestOpenTimeoutIsTheOpeningsTimeAndTimeoutTheQuerys(t *testing.T) {
 
 	lim := limits()
 	lim.Timeout, lim.OpenTimeout = time.Nanosecond, time.Hour
-	if _, err := open(t, path, lim).Run(t.Context(), `SELECT 1`); !errors.Is(err, context.DeadlineExceeded) {
+	// An endless query, which only its time ends.
+	_, err := open(t, path, lim).Run(t.Context(), `SELECT count(*) FROM range(9223372036854775807)`)
+	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("Run under a Timeout of 1ns: %v, want context.DeadlineExceeded", err)
-	}
-
-	for name, lim := range map[string]query.Limits{
-		"OpenTimeout 1ns": {Rows: 1, Timeout: time.Hour, OpenTimeout: time.Nanosecond, Memory: 256 << 20, Threads: 1},
-		// As before OpenTimeout: the check of the definitions is under Timeout.
-		"no OpenTimeout, Timeout 1ns": {Rows: 1, Timeout: time.Nanosecond, Memory: 256 << 20, Threads: 1},
-	} {
-		r, err := query.Open(t.Context(), path, lim)
-		if r != nil || !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("%s: Open = %v, %v, want no Runner and context.DeadlineExceeded", name, r, err)
-		}
 	}
 }
 

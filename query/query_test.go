@@ -3,8 +3,11 @@ package query
 import (
 	"bytes"
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"math/big"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -92,6 +95,34 @@ func TestAnOpeningThatOutlivesItsTimeIsAnError(t *testing.T) {
 		if !errors.Is(err, c.want) {
 			t.Errorf("OpenTimeout %v: opening = %v, want %v", c.openTimeout, err, c.want)
 		}
+	}
+}
+
+// A stalled is a driver whose every statement ends only with its context.
+type stalled struct{}
+
+func (stalled) Open(string) (driver.Conn, error)    { return stalled{}, nil }
+func (stalled) Prepare(string) (driver.Stmt, error) { return nil, errors.ErrUnsupported }
+func (stalled) Begin() (driver.Tx, error)           { return nil, errors.ErrUnsupported }
+func (stalled) Close() error                        { return nil }
+
+func (stalled) ExecContext(ctx context.Context, _ string, _ []driver.NamedValue) (driver.Result, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// What it costs when this fails: OpenTimeout bounds nothing, and an opening
+// runs on past it.
+func TestOpenPastOpenTimeoutGivesNoRunner(t *testing.T) {
+	t.Parallel()
+	// This package imports no driver, so the name is free.
+	if !slices.Contains(sql.Drivers(), driverName) {
+		sql.Register(driverName, stalled{})
+	}
+	limits := Limits{Rows: 1, Timeout: time.Hour, OpenTimeout: time.Nanosecond, Memory: 1, Threads: 1}
+	r, err := Open(t.Context(), "a.db", limits)
+	if r != nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Open = %v, %v, want no Runner and context.DeadlineExceeded", r, err)
 	}
 }
 
